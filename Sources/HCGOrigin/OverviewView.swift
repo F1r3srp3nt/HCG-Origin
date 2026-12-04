@@ -145,7 +145,7 @@ struct CentralPanel: View {
     @EnvironmentObject var model: AppModel
     let s: GatewaySnapshot
     var body: some View {
-        Panel("Central connection") {
+        Panel(s.connectorGateway == .retired ? "HCG account and permissions" : "Central connection") {
             HStack(spacing: 10) {
                 StatusDot(tone: CentralText.tone(s.central.reachability))
                 Text(CentralText.short(s)).font(.headline)
@@ -153,14 +153,14 @@ struct CentralPanel: View {
                 Badge(text: s.isDevelopment ? "LOCAL DEV SERVICE" : "PRODUCTION HCG", tone: s.isDevelopment ? .dev : .info)
             }
             Text(CentralText.detail(s)).font(.caption).foregroundStyle(HCG.textDim).fixedSize(horizontal: false, vertical: true)
-            FieldRow(label: "Service", value: s.central.serviceURL ?? "Not configured", mono: true)
+            FieldRow(label: s.connectorGateway == .retired ? "Ecosystem API" : "Service", value: s.central.serviceURL ?? "Not configured", mono: true)
             FieldRow(label: "Signed in", value: s.account.map { "\($0.email)\(s.isDevelopment ? " (development account)" : "")" } ?? "No")
-            FieldRow(label: "Last sync", value: Fmt.ago(s.central.lastSyncAt, now: s.now))
+            FieldRow(label: s.connectorGateway == .retired ? "Last answer" : "Last sync", value: Fmt.ago(s.central.lastSyncAt, now: s.now))
             if let e = s.central.lastError {
                 FieldRow(label: "Last error", value: e)
             }
             HStack {
-                Button("Sync now") { model.syncNow() }.hcgButton()
+                Button(s.connectorGateway == .retired ? "Check now" : "Sync now") { model.syncNow() }.hcgButton()
                     .disabled(s.central.serviceURL == nil)
                 Button("Account & Settings") { model.section = .settings }.hcgButton()
             }

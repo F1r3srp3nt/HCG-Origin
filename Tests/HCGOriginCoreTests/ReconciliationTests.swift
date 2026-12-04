@@ -453,4 +453,22 @@ final class OrganisationChoiceTests: XCTestCase {
             guard case .unauthorized = e else { return XCTFail("\(e)") }
         }
     }
+
+    /// In retired mode the central status shows HCG's Ecosystem API (`/me`), not the withdrawn Origin API, and only
+    /// from a real answer.
+    func testRetiredCentralStatusComesFromEcosystemMe() async throws {
+        let h = try Harness(connectorGateway: .retired)
+        defer { Task { await h.tearDown() } }
+        try await h.start()
+        await h.engine.syncNow()
+        var snap = await h.snapshot()
+        XCTAssertEqual(snap.central.serviceURL.map { URL(string: $0)?.path }, "/api/public/ecosystem/v1")
+        guard case .reachable(let service, _) = snap.central.reachability else { return XCTFail("\(snap.central.reachability)") }
+        XCTAssertTrue(service.contains("not HCG"))
+        XCTAssertFalse((snap.central.serviceURL ?? "").contains("/api/public/origin/"))
+        h.dev.setOutage(true)
+        await h.engine.syncNow()
+        snap = await h.snapshot()
+        guard case .unreachable = snap.central.reachability else { return XCTFail("outage not shown: \(snap.central.reachability)") }
+    }
 }

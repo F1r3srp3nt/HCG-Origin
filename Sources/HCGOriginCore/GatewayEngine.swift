@@ -562,9 +562,46 @@ public actor GatewayEngine {
         }
     }
 
+    /// Management interface: what Origin talks to centrally is HCG's existing Ecosystem API (`/me`, `/check`).
+    /// Reachability is shown only from a real answer to the signed-in person's `GET /me`; nothing is assumed.
+    func probeEcosystem(force: Bool) async {
+        centralStatus.mode = settings.centralMode
+        centralStatus.serviceURL = ecosystemBase()?.absoluteString
+        if settings.centralMode == .production && !production.isComplete {
+            centralStatus.reachability = .notConfigured(production.problems)
+            return
+        }
+        guard let token = currentToken(), let client = permissions() else {
+            centralStatus.reachability = .unknown   // shown as "not signed in"
+            return
+        }
+        let now = clock()
+        if !force, let last = lastSyncStarted, now.timeIntervalSince(last) < 30 { return }
+        lastSyncStarted = now
+        if force { client.clearCache() }
+        switch await client.organisation(token: token, now: now) {
+        case .success(let choice):
+            let label = settings.centralMode == .development ? "Local development service (Ecosystem API emulation, not HCG)" : "HCG Ecosystem API"
+            centralStatus.reachability = .reachable(service: label, at: now)
+            centralStatus.lastSyncAt = now
+            if case .refused(let reason) = choice {
+                centralStatus.lastError = PermissionDecision(feature: .appAccess, allowed: false, reason: reason, layer: "organisation", at: now, source: "central").message
+            } else {
+                centralStatus.lastError = nil
+            }
+        case .failure(let f):
+            if case .unreachable(_, let since) = centralStatus.reachability {
+                centralStatus.reachability = .unreachable("GET /me failed (\(f.reason)).", since: since)
+            } else {
+                centralStatus.reachability = .unreachable("GET /me failed (\(f.reason)).", since: now)
+            }
+            centralStatus.lastError = f.reason == "session_ended" ? "HCG no longer accepts this sign-in; sign in again." : nil
+        }
+    }
+
     func refreshCentralStatusFromConfiguration() {
         centralStatus.mode = settings.centralMode
-        centralStatus.serviceURL = centralBaseURL()?.absoluteString
+        centralStatus.serviceURL = (connectorGateway == .legacyEnabled ? centralBaseURL() : ecosystemBase())?.absoluteString
         let missing = connectorGateway == .legacyEnabled ? production.gatewayProblems : production.problems
         if settings.centralMode == .production && !missing.isEmpty {
             centralStatus.reachability = .notConfigured(missing)
@@ -591,7 +628,7 @@ public actor GatewayEngine {
 
     func syncCentral(force: Bool = false) async {
         // Origin's own central admission API (hcg-origin-central/1) belongs to the retired gateway only.
-        guard connectorGateway == .legacyEnabled else { notify(); return }
+        guard connectorGateway == .legacyEnabled else { await probeEcosystem(force: force); notify(); return }
         if syncing { return }
         let now = clock()
         if !force, let last = lastSyncStarted, now.timeIntervalSince(last) < TimeInterval(settings.centralSyncSeconds) { return }

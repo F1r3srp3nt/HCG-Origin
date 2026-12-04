@@ -193,7 +193,9 @@ enum CentralText {
     static func short(_ s: GatewaySnapshot) -> String {
         switch s.central.reachability {
         case .reachable: return s.isDevelopment ? "Development service reachable" : "HCG central reachable"
-        case .unknown: return "Central service: checking…"
+        case .unknown:
+            if s.connectorGateway == .retired && s.account == nil { return "HCG account: not signed in" }
+            return "Central service: checking…"
         case .notConfigured: return "Production HCG not configured"
         case .unreachable: return s.isDevelopment ? "Development service unreachable" : "HCG central unreachable"
         case .mismatch: return "Central environment mismatch"
@@ -203,7 +205,11 @@ enum CentralText {
     static func detail(_ s: GatewaySnapshot) -> String {
         switch s.central.reachability {
         case .reachable(let service, let at): return "\(service) — answered \(Fmt.ago(at, now: s.now))."
-        case .unknown: return "Waiting for the first check."
+        case .unknown:
+            if s.connectorGateway == .retired && s.account == nil {
+                return "Owner actions use HCG Server's owner credential on this Mac and are labelled “local owner, not an HCG account”."
+            }
+            return "Waiting for the first check."
         case .notConfigured(let missing): return "Missing: " + missing.joined(separator: "; ") + "."
         case .unreachable(let d, let since): return "\(d) Since \(Fmt.time.string(from: since)). Requests stay pending and are retried."
         case .mismatch(let m): return m
