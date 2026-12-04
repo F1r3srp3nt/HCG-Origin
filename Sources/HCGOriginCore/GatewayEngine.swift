@@ -1071,8 +1071,9 @@ public actor GatewayEngine {
         }
         if changed { persist() }
         await renewSessionIfNeeded()
-        // Origin's own central admission API belongs to the retired gateway only.
-        if connectorGateway == .legacyEnabled { await syncCentral() }
+        // Legacy: Origin's own central admission API. Management interface: HCG's Ecosystem API (`GET /me`, at most
+        // every 30 s, from the client's cache in between).
+        if connectorGateway == .legacyEnabled { await syncCentral() } else { await probeEcosystem(force: false) }
         await syncHCGServer()
         await refreshPermissionsIfDue()
         notify()

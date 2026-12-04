@@ -177,6 +177,7 @@ final class UIAutomation {
         var o: [String: String] = [:]
         o["pairing"] = { if case .unavailable(let r) = s.pairing { return "unavailable: \(r)" }; return "available" }()
         o["central"] = "\(s.central.reachability)"
+        o["centralService"] = s.central.serviceURL ?? ""
         o["mode"] = s.settings.centralMode.rawValue
         o["transport"] = s.transport?.invitationTransport ?? ""
         o["tlsFingerprint"] = s.transport?.tlsFingerprint ?? ""

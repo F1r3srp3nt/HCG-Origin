@@ -479,6 +479,9 @@ if kill -0 "$CPID" 2>/dev/null; then kill "$CPID" 2>/dev/null; wait "$CPID" 2>/d
 set +e; wait "$CPID"; rc=$?; set -e
 [[ $rc != 0 ]] && ok "the legacy test client can no longer reach Origin (nothing listens): $(tail -1 "$V/logs/client-after-upgrade.log" | cut -c1-120)" \
   || fail "legacy client still reached Origin: $(cat "$V/logs/client-after-upgrade.log")"
+wait_for central "reachable(service" "HCG account status from the Ecosystem API (GET /me)"
+[[ "$(field centralService)" == *"/api/public/ecosystem/v1"* ]] || fail "retired Origin still points at another central API: $(field centralService)"
+ok "central status comes from the Ecosystem API's GET /me ($(field centralService)), not the withdrawn hcg-origin-central/1"
 cmd select overview
 shot 16-overview-retired-gateway
 cmd showLegacy

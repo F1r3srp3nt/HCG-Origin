@@ -460,7 +460,7 @@ final class OrganisationChoiceTests: XCTestCase {
         let h = try Harness(connectorGateway: .retired)
         defer { Task { await h.tearDown() } }
         try await h.start()
-        await h.engine.syncNow()
+        await h.engine.tick()                     // the periodic loop alone must show it, without "Check now"
         var snap = await h.snapshot()
         XCTAssertEqual(snap.central.serviceURL.map { URL(string: $0)?.path }, "/api/public/ecosystem/v1")
         guard case .reachable(let service, _) = snap.central.reachability else { return XCTFail("\(snap.central.reachability)") }
