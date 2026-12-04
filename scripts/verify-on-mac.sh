@@ -472,8 +472,13 @@ ok "records ($LEGACY_RECORDS devices/requests), gateway key ${LEGACY_FP:0:16}…
 ALLOW_FAIL=1 cmd startPairing
 [[ "$(field ok)" == "false" ]] || fail "Origin 0.4 still pairs devices itself"
 ok "Origin 0.4 refuses to pair devices itself: $(field error | cut -c1-120)"
-set +e; client connect --count 1 --profile approved > "$V/logs/client-after-upgrade.log" 2>&1; rc=$?; set -e
-[[ $rc != 0 ]] && ok "the legacy test client can no longer reach Origin (nothing listens)" || fail "legacy client still connected"
+# One signed request (no retry loop: `connect` retries forever by design), guarded by a 30 s limit.
+client status --profile approved > "$V/logs/client-after-upgrade.log" 2>&1 & CPID=$!
+for i in $(seq 1 60); do kill -0 "$CPID" 2>/dev/null || break; sleep 0.5; done
+if kill -0 "$CPID" 2>/dev/null; then kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; fail "legacy test client did not finish within 30 s"; fi
+set +e; wait "$CPID"; rc=$?; set -e
+[[ $rc != 0 ]] && ok "the legacy test client can no longer reach Origin (nothing listens): $(tail -1 "$V/logs/client-after-upgrade.log" | cut -c1-120)" \
+  || fail "legacy client still reached Origin: $(cat "$V/logs/client-after-upgrade.log")"
 cmd select overview
 shot 16-overview-retired-gateway
 cmd showLegacy
