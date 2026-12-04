@@ -53,7 +53,7 @@ public struct PermissionDecision: Equatable, Sendable {
         case "feature_unavailable": return "“\(feature.title)” (\(feature.rawValue)) is not registered or not enabled for HCG Origin."
         case "user_not_permitted": return "Your account has no grant for “\(feature.title)” (\(feature.rawValue))."
         case "organisation_required": return "Your HCG account belongs to several organisations and Origin cannot choose one, so “\(feature.title)” is refused. (Organisation selection is listed in docs/CENTRAL-HANDOFF.md.)"
-        case "no_organisation": return "Your HCG account has no organisation, so “\(feature.title)” cannot be checked and is refused."
+        case "no_organisation": return "Your HCG account has no organisation. Origin's permissions are granted per organisation, so “\(feature.title)” is refused."
         default: return "“\(feature.title)” refused by HCG: \(reason)."
         }
     }
@@ -71,17 +71,17 @@ public enum PermissionError: Error, CustomStringConvertible, Equatable {
     }
 }
 
-/// The organisation Origin sends as `org_id` to `/check`, chosen from `GET {base}/me` per HCG's shared product
-/// access contract (docs/hcg-connect/shared-product-access-handoff.md on the main site):
-/// * exactly one organisation → that organisation (also for the Founder: "apps with an organisation context should
-///   send it for Founder too");
-/// * no single organisation and an active Founder product policy → the zero-UUID placeholder, which HCG accepts only
-///   for that policy;
-/// * no organisation otherwise → refused (`no_organisation`); several → refused (`organisation_required`).
+/// The organisation Origin sends as `org_id` to `/check`, chosen from `GET {base}/me`.
+/// All `origin.*` keys are `access_class = operational`. HCG's evaluator (`eco_access_decision`, main-site migration
+/// 0087) decides operational features by organisation membership plus a personal grant in that organisation, and
+/// explicitly never by editions, licences or Founder ownership. So the zero-UUID "no organisation" placeholder,
+/// which the shared contract allows only for the Founder policy, can never allow an Origin feature, and Origin
+/// never sends it:
+/// * exactly one organisation → that organisation;
+/// * none → refused (`no_organisation`); several → refused (`organisation_required`, decision D-O4).
 /// Origin never invents or remembers an organisation; HCG still decides membership on every `/check`.
 public enum OrganisationChoice: Equatable, Sendable {
     case organisation(String)
-    case founderPlaceholder
     case refused(String)
 
     public struct Me: Decodable, Sendable {
@@ -97,14 +97,12 @@ public enum OrganisationChoice: Equatable, Sendable {
     public static func resolve(_ me: Me) -> OrganisationChoice {
         let orgs = (me.organisations ?? []).map(\.org_id).filter { UUID(uuidString: $0) != nil }
         if orgs.count == 1 { return .organisation(orgs[0].lowercased()) }
-        if me.product_policy?.active == true && me.product_policy?.policy_key == "founder_owner_all_products" { return .founderPlaceholder }
         return .refused(orgs.isEmpty ? "no_organisation" : "organisation_required")
     }
 
     public var orgId: String? {
         switch self {
         case .organisation(let id): return id
-        case .founderPlaceholder: return CentralPermissionClient.noOrganisation
         case .refused: return nil
         }
     }
@@ -122,7 +120,7 @@ public final class CentralPermissionClient: @unchecked Sendable {
 
     public init(ecosystemBase: URL) { self.ecosystemBase = ecosystemBase }
 
-    /// No organisation: HCG's placeholder, valid only for an active Founder product policy.
+    /// HCG's "no organisation" placeholder (Founder policy only). Never sent by Origin: its features are operational.
     public static let noOrganisation = "00000000-0000-0000-0000-000000000000"
 
     public func clearCache() { lock.lock(); cache.removeAll(); organisations.removeAll(); lock.unlock() }

@@ -22,7 +22,7 @@ Server, verified against local development stand-ins only) · **PROPOSED** · **
 | Origin ran its own Connector gateway (`hcg-origin/2`) | **WITHDRAWN.** HCG Server (computer pairing + Device Link `hcg.devicelink/1`) handles enrollment and communication. Origin 0.4 opens no listener and creates no gateway key. Existing records, the existing key and existing settings are kept read-only |
 | Central API `hcg-origin-central/1` (gateways, enrollments, device status, events) | **WITHDRAWN.** Nothing to build. Main HCG keeps no Origin device table: devices belong to HCG Server |
 | Ten `origin.*` feature keys | **Four** (R4.3) |
-| Origin sent the zero UUID to `/check` for everyone | Origin takes `org_id` from `GET /me` (R4.5) |
+| Origin sent the zero UUID to `/check` for everyone | Origin sends the caller's real organisation from `GET /me` and never sends the zero UUID (R4.5) |
 | Production needed five Info.plist values | **Four**: client ID, redirect URI, issuer, Ecosystem API base. `HCGCentralOriginAPIBase` is no longer needed |
 
 Split (agreed in the reconciliation brief): **Origin** is the owner-facing management interface. **HCG Server /
@@ -46,8 +46,18 @@ Server `main`). Two are missing from Part A:
 | `link.services.open` | `hcg.server` | `devicelink.services.open` | **disabled — missing from Part A, add** |
 | `link.diagnostics.read` | `hcg.server` | `devicelink.diagnostics.read` | **disabled — missing from Part A, add** |
 
-The exact SQL addition is in the main-site mirror (`docs/hcg-origin/registry-review.sql`, Part A2). It inserts with
-`enabled = false` and `implementation_status = 'planned'`, so nothing becomes usable.
+**Part B is largely already available.** Part B (D-S3) asked for explicit per-member grants for Device Link. Since
+Part A was written, main gained `access_class = 'operational'` and `eco_member_feature_grants` (migrations
+0081–0087, SOURCE-VERIFIED). For operational features `eco_access_decision` requires organisation membership, an
+active organisation and an unrevoked personal grant in that organisation. It never decides them by editions,
+licences or Founder ownership. **Recommended:** register all seven `devicelink.*` keys as `operational` and
+`licensable = false`. That gives Part B's guarantee with no evaluator change. Two parts of Part B remain open: the
+403 `revoked` answer and a hard deny for `devicelink.actions.request` beyond `enabled = false`.
+
+The exact SQL is in the main-site mirror (`docs/hcg-origin/registry-review.sql`, "Part A (revised)"). It replaces
+the unapplied Part A. Everything is inserted with `enabled = false`, so nothing becomes usable until the Owner
+enables a feature through `eco_feature_policy_set` and grants it to named members. With product lifecycle
+`planned`, `/check` answers `product_unavailable` for every key anyway.
 
 ### R4.3 Registry: `hcg.origin` — PROPOSED (D-O1, reduced)
 
@@ -83,15 +93,16 @@ Once the client is configured, signing in becomes mandatory for every action exc
 
 ### R4.5 Organisation for `/check` — IMPLEMENTED in Origin; one HCG Server item
 
-Following the shared product access contract (SOURCE-VERIFIED, main `313a569`), Origin reads `GET /me` and sends:
+Origin reads `GET /me` and sends the caller's only organisation. If there is none it refuses locally with
+`no_organisation`; if there are several, with `organisation_required`. It caches `/me` for
+`revalidate_after_seconds` (at most 300 s). Origin never invents or stores an organisation, and it **never sends the
+zero UUID**. The shared contract allows that placeholder only for the Founder policy, and Founder ownership never
+decides operational features (SOURCE-VERIFIED, `eco_access_decision` in migration 0087). Access-reducing actions
+are not blocked when the organisation cannot be decided.
 
-- the caller's only organisation, if there is exactly one;
-- otherwise the zero UUID, but **only** when `product_policy` is `active` with `policy_key =
-  founder_owner_all_products`;
-- otherwise nothing: it refuses locally with `no_organisation` or `organisation_required`.
-
-It caches `/me` for `revalidate_after_seconds` (at most 300 s). Origin never invents or stores an organisation.
-Access-reducing actions are not blocked by an undecidable organisation.
+Consequence: **personal accounts with no organisation cannot use Origin's features**. Personal grants are stored
+per organisation (`eco_member_feature_grants.org_id`). This is correct for staff tools and matches D-O4's "no
+membership-alone access", but the Owner should confirm it.
 
 - **D-O4 (revised):** decide how Origin chooses when a person belongs to several organisations. Proposed: an
   organisation picker filled from `/me`, with HCG checking membership on every `/check`.
@@ -115,12 +126,16 @@ reporting. **Recommended: (b)**, after D-S2/D-S3, because it adds no second sour
 
 ### R4.7 Founder and execution
 
-The Founder policy covers registered, **enabled** features only. `eco_check_access` checks `enabled` first, so
-`origin.actions.approve` and `devicelink.actions.request` are refused for the Founder as well (SOURCE-VERIFIED;
-the shared contract shows `product_unavailable` for a planned product even under the Founder policy). In
-addition, Origin's `ExecutionPolicy.enabledInThisBuild = false` refuses execution without asking central, and no
-grant Origin can send contains execution. Part B (D-S3) proposes a hard deny for `devicelink.actions.request`.
-**Recommended: approve it.** A licence or product entitlement must never authorise execution.
+SOURCE-VERIFIED (`eco_access_decision`, migration 0087): `/check` answers `product_unavailable` for a `planned`
+product and `feature_unavailable` for a disabled feature **before** anything else, the Founder included. Operational
+features are then decided only by organisation membership and a personal grant; Founder ownership is not
+consulted. So `origin.actions.approve` and `devicelink.actions.request` stay refused for everyone while disabled, and
+being Founder grants none of the operational keys unless a personal grant exists. On top of that:
+- Origin's `ExecutionPolicy.enabledInThisBuild = false` refuses execution without asking central;
+- no grant Origin can send contains execution.
+
+**Recommended:** keep both execution keys disabled and add Part B's hard deny for `devicelink.actions.request`. A
+licence or product entitlement must never authorise execution.
 
 ### R4.8 Acceptance tests (central side) — NOT RUN
 
@@ -129,8 +144,8 @@ grant Origin can send contains execution. Part B (D-S3) proposes a hard deny for
 | C11 | `/check` for each `origin.*` key, with and without a grant, using the caller's real `org_id` | granted → `allowed:true`; not granted → `user_not_permitted`; `origin.actions.approve` → refused, also for the Founder |
 | C12 | Grant withdrawn in ERP while Origin runs | next owner action in Origin refused within ≤ 60 s |
 | C13 | Access token expires | Origin renews with the refresh token; a refused renewal means signing in again |
-| C14 | Ordinary member sends the zero UUID | refused (`not_org_member` or 400); Origin never does this |
-| C15 | Founder with active policy, no organisation | zero UUID accepted for enabled `origin.*` keys only |
+| C14 | Any caller (Founder included) sends the zero UUID for an `origin.*` key | `not_org_member`; Origin never does this |
+| C15 | Founder with no personal grant in the HCG organisation | `user_not_permitted` for every `origin.*` key (Founder ownership does not apply to operational features) |
 | C16 | `devicelink.services.open` / `devicelink.diagnostics.read` after A2 | `feature_unavailable` (disabled) until separately enabled |
 
 ### R4.9 Decisions
@@ -139,10 +154,10 @@ grant Origin can send contains execution. Part B (D-S3) proposes a hard deny for
 |---|---|---|
 | D-O1 | Register `hcg.origin` with the four keys in R4.3 (`planned`) | Approve |
 | D-O2 | Issue Origin's production and development public PKCE clients (§3) | Approve when Origin is ready to be tested against HCG Connect |
-| D-O4 | Organisation selection for several organisations (R4.5) | Picker from `/me` |
+| D-O4 | Organisation selection for several organisations, and confirmation that personal accounts without an organisation get no Origin features (R4.5) | Picker from `/me`; confirm |
 | D-O7 | Withdraw `hcg-origin-central/1` and the Connector gateway | Approve (already done in Origin 0.4) |
 | O-A1 | Audit source (R4.6) | (b) HCG Server's records via Device Link reporting |
-| D-S1…D-S4 | HCG Server handoff decisions (unchanged) | As in `docs/hcg-server/device-link-handoff.md`; D-S2 now covers seven keys (R4.2) |
+| D-S1…D-S4 | HCG Server handoff decisions | As in `docs/hcg-server/device-link-handoff.md`. D-S2 now covers seven keys, registered as `operational`. D-S3 shrinks to the 403 `revoked` answer and the hard deny for actions (R4.2) |
 
 ---
 

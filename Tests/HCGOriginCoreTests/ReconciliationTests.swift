@@ -381,8 +381,8 @@ final class SecondDeviceEnrollmentTests: XCTestCase {
     }
 }
 
-/// `/check` organisation per HCG's shared product access contract: real organisation for ordinary callers, the zero
-/// UUID only for an active Founder policy, refuse when Origin cannot choose.
+/// `/check` organisation: the caller's real organisation from `/me`; never the zero UUID (Origin's features are
+/// operational); refuse when Origin cannot choose.
 final class OrganisationChoiceTests: XCTestCase {
     func me(_ json: String) throws -> OrganisationChoice.Me {
         try JSONDecoder().decode(OrganisationChoice.Me.self, from: Data(json.utf8))
@@ -393,19 +393,18 @@ final class OrganisationChoiceTests: XCTestCase {
         let founder = #""product_policy":{"active":true,"policy_key":"founder_owner_all_products"}"#
         XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[{"org_id":"\#(a)"}]}"#)), .organisation(a.lowercased()))
         XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[{"org_id":"\#(a)"}],\#(founder)}"#)), .organisation(a.lowercased()))
-        XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[],\#(founder)}"#)), .founderPlaceholder)
-        XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[{"org_id":"\#(a)"},{"org_id":"\#(b)"}],\#(founder)}"#)), .founderPlaceholder)
+        // Operational features are never decided by Founder ownership (eco_access_decision, migration 0087), so the
+        // zero-UUID placeholder is never chosen, Founder or not.
+        XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[],\#(founder)}"#)), .refused("no_organisation"))
+        XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[{"org_id":"\#(a)"},{"org_id":"\#(b)"}],\#(founder)}"#)), .refused("organisation_required"))
         XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[{"org_id":"\#(a)"},{"org_id":"\#(b)"}]}"#)), .refused("organisation_required"))
         XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[]}"#)), .refused("no_organisation"))
-        // An inactive or different policy never yields the placeholder; malformed IDs are ignored.
-        XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[],"product_policy":{"active":false,"policy_key":"founder_owner_all_products"}}"#)), .refused("no_organisation"))
-        XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[{"org_id":"not-a-uuid"}],"product_policy":{"active":true,"policy_key":"other"}}"#)), .refused("no_organisation"))
-        XCTAssertEqual(OrganisationChoice.founderPlaceholder.orgId, "00000000-0000-0000-0000-000000000000")
+        XCTAssertEqual(OrganisationChoice.resolve(try me(#"{"organisations":[{"org_id":"not-a-uuid"}]}"#)), .refused("no_organisation"))
         XCTAssertNil(OrganisationChoice.refused("x").orgId)
     }
 
     /// Against the development service's `/me` + `/check` emulation: Origin sends the caller's real organisation and
-    /// is allowed; the zero UUID from an ordinary (non-Founder) caller is refused.
+    /// is allowed; the zero UUID is refused.
     func testCheckSendsRealOrganisationAndZeroUUIDIsRefusedForOrdinaryCallers() async throws {
         let h = try Harness(connectorGateway: .retired)
         defer { Task { await h.tearDown() } }

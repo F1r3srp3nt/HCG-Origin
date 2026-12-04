@@ -18,7 +18,7 @@ See [RECONCILIATION.md](RECONCILIATION.md).
 | Computers (HCG Server pairing) | IMPLEMENTED | Review with fingerprint confirmation. The grant cannot exceed the request and defaults to read-only. Approve, reject, check and revoke |
 | Device Link apps | IMPLEMENTED (from 0.3) | Local-development pairings are labelled "not an HCG account". Action requests are refused |
 | Owner authority | IMPLEMENTED | Signed in: central `/check` (fail closed). Not signed in: the local owner using HCG Server's owner credential, labelled as such. Sign-in becomes mandatory once Origin's client is configured |
-| `/check` organisation | IMPLEMENTED (dev) | `org_id` comes from `GET /me`. The zero UUID is sent only under an active Founder policy |
+| `/check` organisation | IMPLEMENTED (dev) | `org_id` is the caller's organisation from `GET /me`. The zero UUID is never sent, because Origin's features are operational and Founder ownership does not decide them |
 | Production prerequisites | 4 values, none issued | HCG Connect client ID, redirect URI, issuer and Ecosystem API base. The account comes from `/me` |
 | Audit | Local | Activity log and a local outbox. No central endpoint exists (O-A1) |
 | Execution | Disabled | No grant contains it. `origin.actions.approve` is never requested |
@@ -75,7 +75,7 @@ PKCE code present but unavailable · labelled development service and test clien
    are not registered. See the draft PR F1r3srp3nt/hakmicapitalgroup#1 and [CENTRAL-HANDOFF.md R4](CENTRAL-HANDOFF.md).
 5. **HCG Connect clients.** None issued for Origin (D-O2) or HCG Server's apps (D-S1). Until then Origin acts as
    the local owner, and sign-in, `/me` and `/check` are verified only against the development service.
-6. **Organisation choice** for people in several organisations (D-O4). **HCG Server H-1:** it sends `org_id: null`
+6. **Organisation choice** for people in several organisations, and confirmation that people without an organisation get no Origin features (D-O4). **HCG Server H-1:** it sends `org_id: null`
    for personal boundaries.
 7. **Central audit** (O-A1). No endpoint exists, so events stay on the Mac and in HCG Server.
 8. **Agent Runtime `docs/CONNECTIVITY.md`** exists only on branch `claude/brave-rubin-7vwtg1`.

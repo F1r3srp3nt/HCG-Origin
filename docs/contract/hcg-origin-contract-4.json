@@ -199,7 +199,7 @@
       "origin.server.connect": "origin.app.access",
       "origin.settings.admin": "withdrawn (local settings only)"
     },
-    "organisation": "org_id comes from GET {ecosystem}/me (cached revalidate_after_seconds, max 300): exactly one organisation -> that UUID; otherwise an active founder_owner_all_products policy -> 00000000-0000-0000-0000-000000000000; otherwise refused locally (no_organisation / organisation_required). Origin never invents or stores an organisation."
+    "organisation": "org_id comes from GET {ecosystem}/me (cached revalidate_after_seconds, max 300): exactly one organisation -> that UUID; none -> refused locally (no_organisation); several -> refused locally (organisation_required). The zero UUID is never sent: origin.* keys are operational, and eco_access_decision (migration 0087) never decides operational features by Founder ownership. Origin never invents or stores an organisation."
   },
   "hcgServer": {
     "protocol": "hcg.devicelink/1",
