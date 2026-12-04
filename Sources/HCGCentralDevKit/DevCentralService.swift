@@ -254,12 +254,34 @@ public final class DevCentralService: @unchecked Sendable {
             return json(200, Out(org_id: org, product_id: product, feature_key: feature, allowed: allowed, layer: layer, reason: reason,
                                  entitlement_source: allowed ? "development_grant" : nil, verified_at: clock()))
         }
+        // Ordinary callers must send their real organisation (the zero UUID is only for an active Founder policy,
+        // which this development service never has).
+        guard org == Self.developmentOrganisation(account.accountId) else { return answer(false, "organisation", "not_org_member") }
         guard product == OriginFeatureKey.productId else { return answer(false, "availability", "product_unavailable") }
         guard OriginFeatureKey.all.contains(feature), !OriginFeatureKey.disabled.contains(feature) else {
             return answer(false, "availability", "feature_unavailable")
         }
         let granted = state.featureGrants[account.accountId]?.contains(feature) == true
         return granted ? answer(true, nil, nil) : answer(false, "identity", "user_not_permitted")
+    }
+
+    /// The development organisation of an account: a UUID derived from the account ID. Not an HCG organisation.
+    static func developmentOrganisation(_ accountId: String) -> String {
+        let h = Array(Encoding.sha256Hex(Data("hcg-dev-org|\(accountId)".utf8)).prefix(32))
+        func part(_ a: Int, _ b: Int) -> String { String(h[a..<b]) }
+        return "\(part(0, 8))-\(part(8, 12))-4\(part(13, 16))-a\(part(17, 20))-\(part(20, 32))"
+    }
+
+    /// Development emulation of HCG's Ecosystem `GET /me` (organisations and product policy). One development
+    /// organisation per account; no Founder policy. Not HCG.
+    func handleMe(_ request: HTTPRequest) -> HTTPResponse {
+        guard let account = authenticate(request) else { return fail(401, CentralErrorCode.unauthorized, "Missing or unknown development session token.") }
+        struct Org: Encodable { var org_id: String; var slug = "local-development"; var name = "Local development organisation (not HCG)"; var kind = "development"; var org_role = "admin" }
+        struct User: Encodable { var id: String; var email: String; var display_name: String }
+        struct Policy: Encodable { var active = false; var policy_key: String? = nil }
+        struct Out: Encodable { var api_version = "v1"; var user: User; var organisations: [Org]; var product_policy = Policy(); var revalidate_after_seconds = 60 }
+        return json(200, Out(user: User(id: account.accountId, email: account.email, display_name: account.displayName),
+                             organisations: [Org(org_id: Self.developmentOrganisation(account.accountId))]))
     }
 
     func expireLocked() {
@@ -297,6 +319,7 @@ public final class DevCentralService: @unchecked Sendable {
         if outage { return fail(503, CentralErrorCode.serviceUnavailable, "Simulated outage (local development service).") }
         if request.path == "/dev/v1/sign-in" && request.method == "POST" { return handleSignIn(request) }
         if request.path == "/api/public/ecosystem/v1/check" && request.method == "POST" { return handleCheck(request) }
+        if request.path == "/api/public/ecosystem/v1/me" && request.method == "GET" { return handleMe(request) }
         guard request.path.hasPrefix(Self.apiPrefix) else { return fail(404, CentralErrorCode.notFound, "Unknown path.") }
         let sub = String(request.path.dropFirst(Self.apiPrefix.count))
         expireLocked()

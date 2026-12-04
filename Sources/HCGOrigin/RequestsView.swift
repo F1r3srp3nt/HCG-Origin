@@ -15,14 +15,16 @@ struct RequestsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(title: "Connection Requests",
-                          subtitle: "Enrollment requests from Connector clients and their verification state. An invitation is not approval.",
-                          trailing: AnyView(PairingButton(s: s)))
-            Picker("Source", selection: $model.requestSource) {
-                Text("HCG Connector (hcg-origin/2)").tag(0)
-                Text("HCG Server Device Link (\(s.server.pendingPairings.count) pending)").tag(1)
+                          subtitle: "Computers and HCG apps asking to join HCG Server on this Mac. An invitation is not approval.",
+                          trailing: AnyView(AddDeviceButton(s: s)))
+            if showsLegacy {
+                Picker("Source", selection: $model.requestSource) {
+                    Text("HCG Server (\(s.server.pendingCount) pending)").tag(0)
+                    Text(s.connectorGateway == .legacyEnabled ? "Legacy Connector gateway (enabled)" : "Retired gateway records (read-only)").tag(1)
+                }
+                .pickerStyle(.segmented).frame(maxWidth: 560).padding(.horizontal, 28).padding(.bottom, 12)
             }
-            .pickerStyle(.segmented).frame(maxWidth: 560).padding(.horizontal, 28).padding(.bottom, 12)
-            if model.requestSource == 1 {
+            if model.requestSource == 0 || !showsLegacy {
                 ScrollView { ServerRequestsSection(s: s).padding(.horizontal, 28).padding(.bottom, 24) }
             } else if s.requests.isEmpty {
                 EmptyState(symbol: "person.badge.key",
@@ -48,6 +50,8 @@ struct RequestsView: View {
             }
         }
     }
+
+    var showsLegacy: Bool { s.connectorGateway == .legacyEnabled || s.hasLegacyRecords }
 
     var emptyMessage: String {
         if case .unavailable(let reason) = s.pairing { return reason }
@@ -164,7 +168,7 @@ struct RequestDetail: View {
                 if r.isOpen { FieldRow(label: "Expires", value: Fmt.dateTime.string(from: r.expiresAt)) }
             }
 
-            if !r.isOpen {
+            if !r.isOpen && s.connectorGateway == .legacyEnabled {
                 Button("Remove from list") { model.dismissRequest(r.id) }.hcgButton()
             }
         }

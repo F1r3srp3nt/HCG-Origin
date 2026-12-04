@@ -63,12 +63,16 @@ public actor GatewayEngine {
     var listenerFailure: ListenerFailure?
     var selfTest: SelfTestResult?
     let dataDirectory: URL
+    /// Retired by default (0.4.0): devices enroll through HCG Server. `.legacyEnabled` only when explicitly asked.
+    public let connectorGateway: ConnectorGatewayMode
 
     public init(dataDirectory: URL, secrets: SecretStore, production: ProductionConfiguration,
                 hostName: String, preferSecureEnclave: Bool = true,
                 transport: ConnectorTransportFactory = .cleartextLoopback,
+                connectorGateway: ConnectorGatewayMode = .retired,
                 clock: @escaping @Sendable () -> Date = { Date() },
                 makeCentral: CentralFactory? = nil) {
+        self.connectorGateway = connectorGateway
         self.files = JSONFileStore(directory: dataDirectory)
         self.dataDirectory = dataDirectory
         self.secrets = secrets
@@ -104,7 +108,10 @@ public actor GatewayEngine {
         state = files.load(OriginState.self, from: "state.json") ?? OriginState()
         activity = files.readLines("activity.jsonl", last: 500).compactMap { try? Wire.decoder().decode(ActivityEntry.self, from: $0) }
         do {
-            identity = try GatewayIdentity.loadOrCreate(store: secrets, preferSecureEnclave: preferSecureEnclave)
+            // Retired gateway: keep an existing identity (preserved, shown in Settings) but never create a new key.
+            identity = connectorGateway == .retired
+                ? try GatewayIdentity.loadExisting(store: secrets)
+                : try GatewayIdentity.loadOrCreate(store: secrets, preferSecureEnclave: preferSecureEnclave)
         } catch {
             startupError = "\(error)"
             log(.error, .error, "Gateway identity unavailable", "\(error)")
@@ -117,8 +124,16 @@ public actor GatewayEngine {
         }
         for d in state.devices { knownConnection[d.id] = d.connectionState(now: clock(), disconnectAfter: disconnectAfter) }
         persist()
-        log(.gateway, .info, "Gateway started", "Origin \(OriginVersion.marketing), environment \(settings.centralMode.rawValue).")
-        startListener()
+        if connectorGateway == .retired {
+            listenerState = .retired
+            let kept = state.devices.isEmpty && state.requests.isEmpty ? "" :
+                " Records from the retired gateway are kept unchanged (\(state.devices.count) device(s), \(state.requests.count) request(s))."
+            log(.gateway, .info, "Origin started (management interface)",
+                "Origin \(OriginVersion.marketing). Devices enroll and communicate through HCG Server Device Link; Origin's own Connector gateway is retired and nothing listens on port \(settings.listenPort).\(kept)")
+        } else {
+            log(.gateway, .info, "Gateway started", "Origin \(OriginVersion.marketing), environment \(settings.centralMode.rawValue). LEGACY Connector gateway enabled explicitly.")
+            startListener()
+        }
         refreshCentralStatusFromConfiguration()
         notify()
         if runLoop {
@@ -168,7 +183,7 @@ public actor GatewayEngine {
             activity: Array(activity.suffix(500).reversed()),
             startupError: startupError,
             listenerFailure: listenerFailure, selfTest: selfTest,
-            server: serverState, permissions: permissionDecisions)
+            server: serverState, permissions: permissionDecisions, connectorGateway: connectorGateway)
     }
 
     func notify() {
@@ -206,6 +221,10 @@ public actor GatewayEngine {
         lastSecurityLog[key] = now
         log(.security, .warning, title, detail)
     }
+
+    /// Audit events recorded on this Mac and not yet delivered centrally (newest last). With the retired gateway
+    /// there is no central audit endpoint for Origin yet (see CENTRAL-HANDOFF revision 4); they stay here.
+    public func auditOutbox() -> [GatewayEvent] { state.pendingEvents }
 
     func queueEvent(_ type: String, deviceId: String? = nil, requestId: String? = nil, detail: String) {
         state.pendingEvents.append(GatewayEvent(eventId: Encoding.randomID(prefix: "evt_"), type: type, occurredAt: clock(),
@@ -287,6 +306,7 @@ public actor GatewayEngine {
 
     /// Retries now (owner action).
     public func retryListener() {
+        guard connectorGateway == .legacyEnabled else { return }
         startListener()
         notify()
     }
@@ -299,7 +319,7 @@ public actor GatewayEngine {
     /// Moves the gateway to the first free port in 47700–47719 (owner action). Devices already paired keep the
     /// old address and must be given the new one (new invitation).
     public func moveToFreePort() -> UInt16? {
-        guard let port = freeGatewayPorts().first else { return nil }
+        guard connectorGateway == .legacyEnabled, let port = freeGatewayPorts().first else { return nil }
         let old = settings.listenPort
         updateSettings { $0.listenPort = port }
         log(.gateway, .warning, "Gateway moved to port \(port)",
@@ -331,7 +351,10 @@ public actor GatewayEngine {
         lines.append("HCG Origin \(OriginVersion.marketing) — gateway diagnostics, \(ISO8601DateFormatter().string(from: clock()))")
         lines.append("Process: \(ProcessInfo.processInfo.processIdentifier) · data folder: \(dataDirectory.path)")
         lines.append("Data-folder lock: \(dataLock != nil ? "held by this process" : "NOT held")")
+        lines.append("Connector gateway: \(connectorGateway == .retired ? "retired (0.4.0) — devices enroll through HCG Server Device Link" : "LEGACY, enabled explicitly")")
         lines.append("Listener: \(listenerState)")
+        lines.append("HCG Server: \(settings.hcgServer?.adminURL ?? "not connected") · \(serverState.reachability)")
+        lines.append("Legacy records kept: \(state.devices.count) device(s), \(state.requests.count) request(s)")
         lines.append("Configured port: \(settings.listenPort) · interface: \(settings.allowLocalNetwork ? "all IPv4 (local network enabled)" : "loopback only (127.0.0.1)")")
         if let f = listenerFailure {
             lines.append("Failure: [\(f.kind.rawValue)] \(f.summary) · attempts \(f.attempts)" + (f.nextRetryAt.map { " · next retry \(ISO8601DateFormatter().string(from: $0))" } ?? " · no automatic retry"))
@@ -352,6 +375,7 @@ public actor GatewayEngine {
     }
 
     public func restartListener() {
+        guard connectorGateway == .legacyEnabled else { return }
         cancelPairing(reason: "Listener restarted")
         startListener()
         notify()
@@ -493,11 +517,18 @@ public actor GatewayEngine {
 
     /// Stores tokens from a completed HCG Connect sign-in (production only).
     public func completeProductionSignIn(tokens: HCGConnectPKCE.Tokens, tokenEndpoint: String) async throws {
-        guard production.isComplete, let base = URL(string: production.centralOriginAPIBase), let identity else {
-            throw CentralError.notConfigured(production.problems)
+        guard production.isComplete else { throw CentralError.notConfigured(production.problems) }
+        let account: CentralAccount
+        if connectorGateway == .legacyEnabled {
+            guard production.isGatewayComplete, let base = URL(string: production.centralOriginAPIBase), let identity else {
+                throw CentralError.notConfigured(production.gatewayProblems)
+            }
+            account = try await makeCentral(.production, base, identity.signer).account(token: tokens.access_token)
+        } else {
+            // Management interface: the account comes from HCG's existing Ecosystem API (`GET /me`).
+            guard let client = permissions() else { throw CentralError.notConfigured(production.problems) }
+            account = try await client.account(token: tokens.access_token)
         }
-        let central = makeCentral(.production, base, identity.signer)
-        let account = try await central.account(token: tokens.access_token)
         try storeSession(ConnectSession(accessToken: tokens.access_token, refreshToken: tokens.refresh_token,
                                         expiresAt: tokens.expires_in.map { clock().addingTimeInterval(TimeInterval($0)) },
                                         tokenEndpoint: tokenEndpoint, clientID: production.hcgConnectClientID),
@@ -526,7 +557,7 @@ public actor GatewayEngine {
 
     func centralBaseURL() -> URL? {
         switch settings.centralMode {
-        case .production: return production.isComplete ? URL(string: production.centralOriginAPIBase) : nil
+        case .production: return production.isGatewayComplete ? URL(string: production.centralOriginAPIBase) : nil
         case .development: return URL(string: settings.developmentServiceURL)
         }
     }
@@ -534,8 +565,9 @@ public actor GatewayEngine {
     func refreshCentralStatusFromConfiguration() {
         centralStatus.mode = settings.centralMode
         centralStatus.serviceURL = centralBaseURL()?.absoluteString
-        if settings.centralMode == .production && !production.isComplete {
-            centralStatus.reachability = .notConfigured(production.problems)
+        let missing = connectorGateway == .legacyEnabled ? production.gatewayProblems : production.problems
+        if settings.centralMode == .production && !missing.isEmpty {
+            centralStatus.reachability = .notConfigured(missing)
         } else if case .notConfigured = centralStatus.reachability {
             centralStatus.reachability = .unknown
         }
@@ -558,6 +590,8 @@ public actor GatewayEngine {
     }
 
     func syncCentral(force: Bool = false) async {
+        // Origin's own central admission API (hcg-origin-central/1) belongs to the retired gateway only.
+        guard connectorGateway == .legacyEnabled else { notify(); return }
         if syncing { return }
         let now = clock()
         if !force, let last = lastSyncStarted, now.timeIntervalSince(last) < TimeInterval(settings.centralSyncSeconds) { return }
@@ -816,8 +850,19 @@ public actor GatewayEngine {
 
     // MARK: Local device controls
 
+    /// With the gateway retired, its records are preserved exactly as they were: read-only.
+    func legacyRecordsWritable() -> Bool {
+        guard connectorGateway == .legacyEnabled else {
+            log(.gateway, .info, "Legacy records are read-only", "Origin's Connector gateway is retired; its records are kept unchanged. Manage devices through HCG Server.")
+            notify()
+            return false
+        }
+        return true
+    }
+
     /// Blocks a device on this gateway only. ERP admission is unchanged and reported as an audit event.
     public func blockDeviceLocally(id: String) {
+        guard legacyRecordsWritable() else { return }
         guard let i = state.devices.firstIndex(where: { $0.id == id }), state.devices[i].status == .active else { return }
         state.devices[i].status = .blockedLocally
         state.devices[i].statusChangedAt = clock()
@@ -832,6 +877,7 @@ public actor GatewayEngine {
     }
 
     public func unblockDevice(id: String) {
+        guard legacyRecordsWritable() else { return }
         guard let i = state.devices.firstIndex(where: { $0.id == id }), state.devices[i].status == .blockedLocally else { return }
         state.devices[i].status = .active
         state.devices[i].statusChangedAt = clock()
@@ -843,6 +889,7 @@ public actor GatewayEngine {
     }
 
     public func removeDeviceRecord(id: String) {
+        guard legacyRecordsWritable() else { return }
         guard let i = state.devices.firstIndex(where: { $0.id == id }), state.devices[i].status != .active else { return }
         let name = state.devices[i].name
         state.devices.remove(at: i)
@@ -852,6 +899,7 @@ public actor GatewayEngine {
     }
 
     public func dismissRequest(id: String) {
+        guard legacyRecordsWritable() else { return }
         guard let i = state.requests.firstIndex(where: { $0.id == id }), !state.requests[i].isOpen else { return }
         state.requests.remove(at: i)
         persist()
@@ -861,6 +909,9 @@ public actor GatewayEngine {
     // MARK: Pairing
 
     func pairingAvailability() -> PairingAvailability {
+        if connectorGateway == .retired {
+            return .unavailable("Origin no longer runs a pairing gateway of its own. Add devices through HCG Server: Add Device creates an HCG Server invitation.")
+        }
         if let startupError { return .unavailable(startupError) }
         guard case .listening = listenerState else {
             return .unavailable("The gateway is not listening for Connector requests. Check Account & Settings → Connection.")
@@ -870,8 +921,8 @@ public actor GatewayEngine {
         }
         switch settings.centralMode {
         case .production:
-            if !production.isComplete {
-                return .unavailable("Production enrollment is unavailable: HCG Origin is not yet registered with HCG Connect and the central HCG Origin API does not exist yet. Missing: " + production.problems.joined(separator: "; ") + ".")
+            if !production.isGatewayComplete {
+                return .unavailable("Production enrollment is unavailable: HCG Origin is not yet registered with HCG Connect and the central HCG Origin API does not exist (withdrawn). Missing: " + production.gatewayProblems.joined(separator: "; ") + ".")
             }
             if currentToken() == nil { return .unavailable("Sign in with HCG Connect to pair devices.") }
         case .development:
@@ -890,7 +941,7 @@ public actor GatewayEngine {
     /// Creates a new single-use invitation. The person must explicitly start this.
     public func startPairing() async throws -> ActiveInvitation {
         if case .unavailable(let reason) = pairingAvailability() { throw PairingError.unavailable(reason) }
-        try await require(.devicesEnroll)
+        try await require(.devicesManage)
         if case .unavailable(let reason) = pairingAvailability() { throw PairingError.unavailable(reason) }
         guard let identity, let address = invitationAddress, let security = transport else {
             throw PairingError.unavailable("The gateway is not listening.")
@@ -949,7 +1000,7 @@ public actor GatewayEngine {
     public func tick() async {
         let now = clock()
         var changed = false
-        if let f = listenerFailure, let retry = f.nextRetryAt, retry <= now, dataLock != nil {
+        if connectorGateway == .legacyEnabled, let f = listenerFailure, let retry = f.nextRetryAt, retry <= now, dataLock != nil {
             startListener()
             changed = true
         }
@@ -983,7 +1034,8 @@ public actor GatewayEngine {
         }
         if changed { persist() }
         await renewSessionIfNeeded()
-        await syncCentral()
+        // Origin's own central admission API belongs to the retired gateway only.
+        if connectorGateway == .legacyEnabled { await syncCentral() }
         await syncHCGServer()
         await refreshPermissionsIfDue()
         notify()

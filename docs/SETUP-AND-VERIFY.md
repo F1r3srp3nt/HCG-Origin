@@ -22,18 +22,23 @@ The build is signed ad hoc. A zip downloaded from GitHub carries the quarantine 
 refuse to open it until you allow it: right-click the app → **Open**, or
 System Settings → Privacy & Security → **Open Anyway**.
 
-## 1a. First: find out why your current copy says “Gateway listener failed”
+## 1a. First: what is on Origin's old port, and is an old gateway running?
 
-Before installing 0.3.0, while the copy that shows the failure is still running:
+Run this before installing 0.4.0, while the copy you use today is still running:
 
 ```bash
 ./scripts/diagnose-gateway.sh > ~/Desktop/origin-diagnosis.txt
 ```
 
-Read-only: it lists running copies of HCG Origin, which process owns the gateway port, whether that port answers
-with Origin's TLS certificate, the Keychain certificate, recent gateway errors and whether that copy has production
-values. It prints a short conclusion. Send the file back if the conclusion is not clear; it contains no tokens.
-[GATEWAY-LISTENER.md](GATEWAY-LISTENER.md) explains each finding and what 0.3.0 does about it.
+The script is read-only and stops nothing. It answers two questions:
+
+1. **Which process holds Origin's configured port** (default 47700)? It gives the PID, path and version, and says
+   whether that is an Origin ≤ 0.3 gateway, HCG Server's agent or something unrelated.
+2. **Is Origin running a duplicate gateway** instead of using HCG Server? It shows HCG Server's `runtime.json`,
+   whether the agent is healthy, how many old records are kept and whether HCG Server's owner Keychain item exists.
+
+It prints "Answers" at the end. The file contains no tokens. Quit an old Origin from its own menu. Do not stop a
+program the script calls unrelated.
 
 ## 2. Scripted end-to-end verification on your MacBook Pro (M4 Max, macOS 27.0.1)
 
@@ -49,13 +54,18 @@ What it does — against the real app and the **local development service, not H
    development-service folders) and your normal Keychain items named `HCG Origin` and `HCG Origin TLS (HCG Origin)`.
    Only hashes and presence are recorded — never secret values.
 2. `swift test` — includes real TLS 1.3 tests that create and delete a certificate labelled `HCG Origin TEST <uuid>`.
-3. Builds the release app and a UI-automation build of the same commit; launches the release app through
-   LaunchServices on port 47712 and checks it listens with TLS 1.3.
-4. Drives the automation build on port 47711 with a development service on 47811 (not Origin's 47700 or the
-   service's 47800): production unavailable, development sign-in, TLS checks (OpenSSL TLS 1.3 handshake with the
-   pinned key, TLS 1.2 refused, cleartext refused, system trust refuses the self-signed certificate, wrong pin
-   refused before any request), pairing, approval, connection, rejection, expiry, duplicate, outage, disconnect and
-   reconnect, revocation, background setting, no secrets in logs.
+3. Builds the release app and a UI-automation build of the same commit. Launches the release app through
+   LaunchServices, **with the legacy-gateway flag set**, and checks that it still opens no listening socket and
+   creates no gateway key. Release builds ignore the flag.
+4. Runs the legacy regression on the automation build with the flag (ports 47711/47811, development service, not
+   HCG): TLS 1.3 pinning, pairing, approval, rejection, expiry, duplicate, outage, reconnect, revocation.
+   **Upgrade:** quits and relaunches the same build without the flag on the same data and Keychain, then checks:
+   - Origin is retired;
+   - the old records and fingerprint are unchanged;
+   - the settings files are byte-identical;
+   - nothing listens on the old port;
+   - pairing is refused;
+   - the old test client cannot connect.
 5. Removes every test Keychain item and certificate it created, checks none are left, and compares your normal data
    and Keychain fingerprints with step 1. Any difference fails the run.
 
@@ -71,25 +81,38 @@ To keep the evidence in the repository: `--save-evidence` copies the report and 
 macOS may ask once whether Terminal may record the screen (for screenshots); declining only affects screenshots.
 macOS 27.0.1 has not been tested by CI (GitHub runners use macOS 26.7.2); your run is the only evidence for it.
 
-### 2a. Optional: the same run against a real HCG Server agent (Device Link)
+### 2a. A real second-computer enrollment through HCG Server
 
-Needs Go and a checkout of `F1r3srp3nt/hcg-server` on branch `claude/devicelink-testdevice`:
+Needs Go and a checkout of `F1r3srp3nt/hcg-server` on branch `claude/add-device-origin-role` (it includes the
+agent packages from `claude/lucid-mendel-egzyd6`):
 
 ```bash
 ./scripts/verify-on-mac.sh --expect-macos 27.0.1 --expect-chip "M4 Max" --hcg-server ~/src/hcg-server
 ```
 
-It builds HCG Server's Device Link fixture (a real agent with **mock** HCG identities, in a temporary folder — your
-own HCG Server data and Keychain items are not touched) and its scriptable test device, connects the app to the
-fixture, creates an invitation in the app, pairs the test device, approves it in the app, checks it comes online,
-checks that a remote action is refused (`action_execution_disabled`), revokes it in the app and checks the device is
-refused (`device_revoked`). Screenshots `14-hcg-server-request` and `15-hcg-server-devices`.
+It builds `hcg-agent`, the Device Link test device and a darwin agent package in a temporary folder. Your own HCG
+Server data and Keychain items are not touched. Then it:
+
+1. starts a host agent on loopback;
+2. connects Origin to it and opens **Add Device → Another computer**;
+3. saves the package through Origin (SHA-256 checked) and unpacks it;
+4. starts a **second agent** from that package with its own data and key, and joins with the invitation;
+5. approves it in Origin with the fingerprint the second agent printed, read-only (`health.read`);
+6. waits until HCG Server reports it verified;
+7. pairs a local-development app through Device Link and checks its heartbeat;
+8. checks that an action is refused (`permission_denied`);
+9. revokes both in Origin.
+
+Screenshots 18–22. Both agents run on the same Mac. A physically separate computer additionally needs
+`hcg-agent network lan` on the host (your decision).
 
 ### 2b. Connecting your own HCG Server
 
-In **Account & Settings → HCG Server**: *Connect to HCG Server on This Mac* reads the owner token from HCG Server's
-own Keychain item (macOS asks once whether HCG Origin may read it), or paste the link printed by
-`hcg-agent admin-url`. Only loopback addresses are accepted. Requires the central permission `origin.server.connect`.
+In **Overview** or **Account & Settings → HCG Server**, *Connect to HCG Server on This Mac* reads the owner token
+from HCG Server's own Keychain item. macOS asks once whether HCG Origin may read it. You can instead paste the link
+printed by `hcg-agent admin-url`. Only loopback addresses are accepted. While HCG sign-in is unavailable, Origin
+acts as the local owner, which is the same authority as HCG Server's own console, and labels that in Activity.
+Once Origin's HCG Connect client exists, the central permission `origin.app.access` applies.
 
 ## 3. Manual walk-through
 

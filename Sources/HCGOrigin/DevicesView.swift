@@ -11,17 +11,20 @@ struct DevicesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(title: "Devices",
-                          subtitle: "Devices admitted through central verification. Only real enrolled devices appear here.")
-            Picker("Source", selection: $model.deviceSource) {
-                Text("HCG Connector devices").tag(0)
-                Text("HCG Server Device Link (\(s.server.installations.filter { $0.state != "revoked" }.count))").tag(1)
+                          subtitle: "Computers and HCG apps enrolled with HCG Server on this Mac, as HCG Server reports them.",
+                          trailing: AnyView(AddDeviceButton(s: s)))
+            if showsLegacy {
+                Picker("Source", selection: $model.deviceSource) {
+                    Text("HCG Server (\(s.server.enrolledComputers.filter { !$0.isRevoked }.count + s.server.installations.filter { $0.state != "revoked" }.count))").tag(0)
+                    Text(s.connectorGateway == .legacyEnabled ? "Legacy Connector devices" : "Retired gateway records (read-only)").tag(1)
+                }
+                .pickerStyle(.segmented).frame(maxWidth: 520).padding(.horizontal, 28).padding(.bottom, 12)
             }
-            .pickerStyle(.segmented).frame(maxWidth: 520).padding(.horizontal, 28).padding(.bottom, 12)
-            if model.deviceSource == 1 {
+            if model.deviceSource == 0 || !showsLegacy {
                 ScrollView { ServerDevicesSection(s: s).padding(.horizontal, 28).padding(.bottom, 24) }
             } else if s.devices.isEmpty {
                 EmptyState(symbol: "laptopcomputer.and.iphone", title: "No enrolled devices",
-                           message: "A device appears here only after central HCG (or, in development, the local service) approves its enrollment request.")
+                           message: "No records from Origin's former Connector gateway.")
             } else {
                 HStack(alignment: .top, spacing: 16) {
                     ScrollView {
@@ -42,6 +45,10 @@ struct DevicesView: View {
             }
         }
     }
+}
+
+extension DevicesView {
+    var showsLegacy: Bool { s.connectorGateway == .legacyEnabled || s.hasLegacyRecords }
 }
 
 struct DeviceRow: View {
@@ -134,6 +141,12 @@ struct DeviceDetail: View {
                 FieldRow(label: "Client", value: r.clientKind == "connector-test-client" ? "Connector development test client \(r.softwareVersion)" : "HCG Connector \(r.softwareVersion)")
                 FieldRow(label: "Enrolled", value: Fmt.dateTime.string(from: r.enrolledAt))
             }
+            if s.connectorGateway == .retired {
+                Panel("Kept from the retired gateway") {
+                    Text("Origin's Connector gateway is retired: this record is kept unchanged and read-only, and nothing listens for this device. Enroll it again through HCG Server (Add Device) to manage it.")
+                        .font(.caption).foregroundStyle(HCG.textDim).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
             Panel("Access on this gateway") {
                 switch r.status {
                 case .active:
@@ -146,6 +159,7 @@ struct DeviceDetail: View {
                     Text("Revoked centrally. Origin rejects every request from this device key.").font(.caption).foregroundStyle(HCG.textDim)
                     Button("Remove Record") { model.removeRecord(r.id) }.hcgButton()
                 }
+            }
             }
         }
     }

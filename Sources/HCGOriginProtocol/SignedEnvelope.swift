@@ -16,11 +16,15 @@ public enum OriginHeader {
 /// Versions of the HCG Origin contract. Connector, Origin and central HCG must agree on all three.
 public enum HCGOriginContract {
     /// The contract revision documented in docs/PROTOCOL.md and docs/CENTRAL-HANDOFF.md.
-    public static let revision = "hcg-origin-contract/3"
-    /// Connector ↔ Origin.
+    public static let revision = "hcg-origin-contract/4"
+    /// Connector ↔ Origin. RETIRED in revision 4: devices enroll through HCG Server Device Link
+    /// (`hcg.devicelink/1`). Kept only for Origin's legacy gateway, which is off unless explicitly enabled.
     public static let connectorProtocol = OriginProtocol.version
-    /// Origin ↔ central HCG (PROPOSED; returned as `apiVersion` by `GET health`).
+    /// Origin ↔ central HCG. WITHDRAWN in revision 4 (never implemented centrally): admission is decided by
+    /// HCG Server Device Link with ERP `/check`. Used only by Origin's legacy gateway and its development service.
     public static let centralAPI = "hcg-origin-central/1"
+    /// What devices use to enroll and communicate (owned by HCG Server).
+    public static let deviceLinkProtocol = "hcg.devicelink/1"
     /// Capability catalogue version.
     public static let capabilityCatalogue = "hcg-origin-capabilities/1"
 }

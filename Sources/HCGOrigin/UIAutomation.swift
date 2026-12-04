@@ -104,8 +104,34 @@ final class UIAutomation {
                 guard let i = model.snapshot?.server.installations.first(where: { $0.state != "revoked" }) else { throw Failure("no device") }
                 try await model.engine.revokeServerInstallation(installationId: i.installationId)
             case "showServer":
+                model.requestSource = 0
+                model.deviceSource = 0
+            case "showLegacy":
                 model.requestSource = 1
                 model.deviceSource = 1
+            case "addDevice":
+                // Same path as the Add Device button; arg "computer" | "app" picks the tab.
+                model.addDeviceTab = c.arg == "app" ? 1 : 0
+                model.showAddDevice = true
+            case "closeAddDevice":
+                model.showAddDevice = false
+            case "approveFirstComputer":
+                // Same path as the review sheet: the owner compared the fingerprint and grants health.read only.
+                await model.engine.syncHCGServer(force: true)
+                guard let r = model.snapshot?.server.pendingComputers.first else { throw Failure("no pending computer request") }
+                let fp = c.arg ?? r.device.fingerprint
+                try await model.engine.approveServerComputer(requestId: r.requestId, confirmedFingerprint: fp,
+                                                            grant: ServerGrant(permissions: r.requested.permissions.filter { $0 == "health.read" }, roots: []))
+            case "checkFirstComputer":
+                guard let d = model.snapshot?.server.enrolledComputers.first(where: { !$0.isRevoked }) else { throw Failure("no computer") }
+                try await model.engine.checkServerComputer(deviceId: d.deviceId)
+            case "revokeFirstComputer":
+                guard let d = model.snapshot?.server.enrolledComputers.first(where: { !$0.isRevoked }) else { throw Failure("no computer") }
+                try await model.engine.revokeServerComputer(deviceId: d.deviceId)
+            case "savePackage":
+                guard let name = c.arg, let d = dir else { throw Failure("package name required") }
+                let url = try await model.engine.saveServerPackage(name: name, to: d.appendingPathComponent("packages"))
+                write("package-path.txt", raw: url.path)
             case "serverSync":
                 await model.engine.syncHCGServer(force: true)
             case "selfTest":
@@ -155,10 +181,17 @@ final class UIAutomation {
         o["transport"] = s.transport?.invitationTransport ?? ""
         o["tlsFingerprint"] = s.transport?.tlsFingerprint ?? ""
         o["listener"] = "\(s.listener)"
+        o["connectorGateway"] = s.connectorGateway.rawValue
+        o["legacyRecords"] = "\(s.devices.count)/\(s.requests.count)"
+        o["gatewayFingerprint"] = s.gatewayFingerprint
+        o["serverComputersPending"] = s.server.pendingComputers.map { "\($0.device.name)/\($0.device.fingerprint.prefix(8))" }.joined(separator: ",")
+        o["serverComputers"] = s.server.computers.map { "\($0.name)=\($0.relationship)/\($0.isRevoked ? "revoked" : ($0.status.verified ? "verified" : "unverified"))/\($0.grantedToPeer.permissions.joined(separator: "+"))" }.joined(separator: ",")
+        o["serverPackages"] = s.server.packages.map(\.name).joined(separator: ",")
+        o["localDevelopmentPairing"] = s.server.link?.localDevelopmentPairing == true ? "on" : "off"
         o["listenerFailure"] = s.listenerFailure.map { "\($0.kind.rawValue): \($0.summary)" } ?? ""
         o["server"] = "\(s.server.reachability)"
         o["serverPending"] = s.server.pendingPairings.map { "\($0.installation.name)/\($0.keyFingerprint.prefix(8))" }.joined(separator: ",")
-        o["serverDevices"] = s.server.installations.map { "\($0.name)=\($0.state)" }.joined(separator: ",")
+        o["serverDevices"] = s.server.installations.map { "\($0.name)=\($0.state)\($0.isLocalDevelopment ? "/local-development" : "")" }.joined(separator: ",")
         o["selfTest"] = s.selfTest.map { $0.passed ? "passed" : "failed: \($0.detail)" } ?? ""
         o["account"] = s.account?.email ?? ""
         o["gatewayId"] = s.registration?.gatewayId ?? ""

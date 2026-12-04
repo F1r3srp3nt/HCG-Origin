@@ -78,11 +78,18 @@ final class AppModel: ObservableObject {
         } else {
             store = KeychainSecretStore()
         }
-        // Connector traffic always uses TLS 1.3 with the gateway's pinned certificate. There is no
-        // cleartext fallback in the app: if the certificate cannot be prepared, the listener fails.
+        // Origin's own Connector gateway (hcg-origin/2) is retired: devices enroll through HCG Server. Only
+        // UI-automation builds can re-enable it, for the legacy regression scenario; release builds cannot.
+        #if HCG_UI_AUTOMATION
+        let gateway: ConnectorGatewayMode = ProcessInfo.processInfo.environment["HCG_ORIGIN_LEGACY_CONNECTOR_GATEWAY"] == "1" ? .legacyEnabled : .retired
+        #else
+        let gateway: ConnectorGatewayMode = .retired
+        #endif
+        // If the legacy gateway runs, Connector traffic uses TLS 1.3 with its pinned certificate (no cleartext fallback).
         engine = GatewayEngine(dataDirectory: OriginPaths.dataDirectory(), secrets: store, production: production,
                                hostName: Host.current().localizedName ?? "This Mac",
-                               transport: .tls(label: GatewayTLSIdentity.label(forService: service)))
+                               transport: .tls(label: GatewayTLSIdentity.label(forService: service)),
+                               connectorGateway: gateway)
         refreshLoginItemStatus()
         let engine = self.engine
         let sink: @Sendable (GatewaySnapshot) -> Void = { [weak self] snap in
@@ -131,6 +138,7 @@ final class AppModel: ObservableObject {
     }
 
     func syncNow() { Task { await engine.syncNow() } }
+    func serverSync() { Task { await engine.syncHCGServer(force: true) } }
 
     func setMode(_ mode: CentralMode) { Task { await engine.updateSettings { $0.centralMode = mode } } }
 
@@ -152,6 +160,10 @@ final class AppModel: ObservableObject {
     // MARK: HCG Server (Device Link)
 
     @Published var serverInvitationCode: String?
+    @Published var showAddDevice = false
+    @Published var addDeviceTab = 0
+    @Published var reviewingComputer: ServerJoinRequest?
+    /// 0 = HCG Server (computers and apps), 1 = records kept from the retired Connector gateway.
     @Published var requestSource = 0
     @Published var deviceSource = 0
 
@@ -186,6 +198,34 @@ final class AppModel: ObservableObject {
 
     func revokeServerInstallation(_ i: LinkInstallationInfo) {
         run("Revoke") { [engine] in try await engine.revokeServerInstallation(installationId: i.installationId) }
+    }
+
+    func approveServerComputer(_ r: ServerJoinRequest, grant: ServerGrant) {
+        run("Approve") { [engine] in
+            try await engine.approveServerComputer(requestId: r.requestId, confirmedFingerprint: r.device.fingerprint, grant: grant)
+        }
+    }
+
+    func rejectServerComputer(_ r: ServerJoinRequest) {
+        run("Reject") { [engine] in try await engine.rejectServerComputer(requestId: r.requestId) }
+    }
+
+    func revokeServerComputer(_ d: ServerPairedDevice) {
+        run("Remove") { [engine] in try await engine.revokeServerComputer(deviceId: d.deviceId) }
+    }
+
+    func checkServerComputer(_ d: ServerPairedDevice) {
+        run("Check") { [engine] in try await engine.checkServerComputer(deviceId: d.deviceId) }
+    }
+
+    /// Saves an HCG Server agent package (SHA-256 verified) to ~/Downloads and shows it in Finder.
+    func saveServerPackage(_ p: ServerPackage) {
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+        run("Save package") { [engine] in
+            let url = try await engine.saveServerPackage(name: p.name, to: downloads)
+            await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
     }
 
     func refreshPermissions() {

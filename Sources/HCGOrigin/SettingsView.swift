@@ -9,15 +9,19 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                SectionHeader(title: "Account & Settings", subtitle: "HCG sign-in, gateway identity, connection and background operation.")
+                SectionHeader(title: "Account & Settings", subtitle: "HCG sign-in, the HCG Server connection, permissions and background operation.")
                 VStack(alignment: .leading, spacing: 16) {
                     AccountPanel(s: s)
-                    HStack(alignment: .top, spacing: 16) {
-                        IdentityPanel(s: s)
-                        ConnectionPanel(s: s)
-                    }
                     HCGServerSettingsPanel(s: s)
                     PermissionsPanel(s: s)
+                    if s.connectorGateway == .legacyEnabled {
+                        HStack(alignment: .top, spacing: 16) {
+                            IdentityPanel(s: s)
+                            ConnectionPanel(s: s)
+                        }
+                    } else {
+                        LegacyGatewayPanel(s: s)
+                    }
                     DiagnosticsPanel(s: s)
                     BackgroundPanel(s: s)
                     AboutPanel(s: s)
@@ -56,7 +60,7 @@ struct AccountPanel: View {
         if s.production.isComplete {
             FieldRow(label: "HCG Connect issuer", value: s.production.hcgConnectIssuer, mono: true)
             FieldRow(label: "Client ID", value: s.production.hcgConnectClientID, mono: true)
-            FieldRow(label: "Central API", value: s.production.centralOriginAPIBase, mono: true)
+            FieldRow(label: "Ecosystem API", value: s.production.ecosystemAPIBase, mono: true)
             if let a = s.account {
                 FieldRow(label: "Signed in", value: "\(a.displayName) · \(a.email)")
                 Button("Sign Out") { model.signOut() }.hcgButton()
@@ -69,13 +73,13 @@ struct AccountPanel: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "lock.fill").foregroundStyle(HCG.warn)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Production enrollment is unavailable").font(.headline)
-                    Text("HCG Origin has no issued HCG Connect registration and the central HCG Origin API is not implemented yet. Nothing has been assumed or invented. Missing:")
+                    Text("HCG sign-in is unavailable").font(.headline)
+                    Text("HCG Origin has no issued HCG Connect registration yet. Nothing has been assumed or invented. Owner actions on HCG Server are attributed to the local owner of this Mac until then. Missing:")
                         .font(.callout).foregroundStyle(HCG.textDim).fixedSize(horizontal: false, vertical: true)
                     ForEach(s.production.problems, id: \.self) { p in
                         Label(p, systemImage: "circle.dashed").font(.callout).foregroundStyle(HCG.textDim)
                     }
-                    Text("See docs/CENTRAL-HANDOFF.md for the registration request and the proposed contract.")
+                    Text("See docs/CENTRAL-HANDOFF.md (revision 4) for the registration request.")
                         .font(.caption).foregroundStyle(HCG.textFaint)
                 }
             }
@@ -184,6 +188,7 @@ struct ConnectionPanel: View {
         case .listening(let a, _): return "Listening on \(a)"
         case .stopped: return "Stopped"
         case .failed(let e): return "Failed: \(e)"
+        case .retired: return "Retired — nothing listens"
         }
     }
 }
@@ -197,10 +202,10 @@ struct BackgroundPanel: View {
             Toggle(isOn: Binding(get: { s.settings.keepRunningInBackground },
                                  set: { v in model.update { $0.keepRunningInBackground = v } })) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Keep the gateway running when the window is closed")
+                    Text("Keep HCG Origin running when the window is closed")
                     Text(s.settings.keepRunningInBackground
-                         ? "On — a menu bar icon shows the gateway status while the window is closed. Quit from that menu to stop it."
-                         : "Off — closing the window quits HCG Origin and stops the gateway.")
+                         ? "On — a menu bar icon shows HCG Server's status and pending requests while the window is closed. Quit from that menu."
+                         : "Off — closing the window quits HCG Origin. HCG Server keeps running on its own.")
                         .font(.caption).foregroundStyle(HCG.textDim)
                 }
             }
@@ -226,7 +231,7 @@ struct AboutPanel: View {
         Panel("About this build") {
             FieldRow(label: "HCG Origin", value: model.build.summary, mono: true, selectable: true)
             FieldRow(label: "Built", value: model.build.builtAt)
-            FieldRow(label: "Protocol", value: "\(OriginProtocol.version) · central contract: proposed, not issued")
+            FieldRow(label: "Contract", value: "\(HCGOriginContract.revision) · devices: \(HCGOriginContract.deviceLinkProtocol) via HCG Server · \(OriginProtocol.version) retired")
             FieldRow(label: "Signing", value: "Ad hoc (development). Not notarized.")
         }
     }
@@ -236,7 +241,7 @@ struct DiagnosticsPanel: View {
     @EnvironmentObject var model: AppModel
     let s: GatewaySnapshot
     var body: some View {
-        Panel("Gateway diagnostics") {
+        Panel("Diagnostics") {
             FieldRow(label: "Listener", value: listener)
             FieldRow(label: "Interface", value: s.settings.allowLocalNetwork ? "All IPv4 interfaces; loopback and private peers only" : "Loopback only (127.0.0.1)")
             FieldRow(label: "Port", value: "\(s.settings.listenPort)")
@@ -250,9 +255,11 @@ struct DiagnosticsPanel: View {
             FieldRow(label: "Encryption", value: TransportText.summary(s.transport))
             FieldRow(label: "Self-test", value: s.selfTest.map { "\($0.passed ? "Passed" : "Failed") \(Fmt.ago($0.at, now: s.now)) — \($0.detail)" } ?? "Not run")
             HStack {
-                Button("Run Self-Test") { model.runSelfTest() }.hcgButton().disabled(s.transport == nil)
-                Button("Retry Listener") { model.retryListener() }.hcgButton()
-                Button("Use a Free Port") { model.moveToFreePort() }.hcgButton()
+                if s.connectorGateway == .legacyEnabled {
+                    Button("Run Self-Test") { model.runSelfTest() }.hcgButton().disabled(s.transport == nil)
+                    Button("Retry Listener") { model.retryListener() }.hcgButton()
+                    Button("Use a Free Port") { model.moveToFreePort() }.hcgButton()
+                }
                 Button("Copy Diagnostics") { model.copyDiagnostics() }.hcgButton()
             }
             Text("Diagnostics contain no tokens, invitation codes or keys. Origin never stops other programs; if another program owns the port, quit it or choose a free port.")
@@ -264,6 +271,7 @@ struct DiagnosticsPanel: View {
         case .listening(let a, _): return "Listening on \(a)"
         case .stopped: return "Stopped"
         case .failed(let e): return "Failed — \(e)"
+        case .retired: return "Retired — nothing listens (0.4.0)"
         }
     }
 }

@@ -8,16 +8,19 @@
 #                                                    also record whether this is the expected machine
 #   ./scripts/verify-on-mac.sh --save-evidence       copy the report and screenshots into docs/verification/
 #   ./scripts/verify-on-mac.sh --hcg-server ~/src/HCG-Server
-#                                                    also drive HCG Server Device Link through the real app, using a
-#                                                    real HCG Server agent with MOCK identities (needs Go 1.25+ and the
-#                                                    HCG-Server branch claude/devicelink-testdevice)
+#                                                    also enroll a real SECOND COMPUTER (an HCG Server agent package
+#                                                    built from that checkout, own data folder and key) and a Device
+#                                                    Link test app through the real Origin app (needs Go 1.25+ and
+#                                                    HCG Server main)
 #
-# Against the REAL app and the LOCAL DEVELOPMENT SERVICE (not HCG):
-#   swift test · release + UI-automation builds of one commit · release app launched through
-#   LaunchServices · encrypted transport checks (TLS 1.3 handshake, pinned key, TLS 1.2 refused,
-#   cleartext refused, system trust refuses the self-signed certificate, wrong pin refused) · pairing,
-#   approval, connection, rejection, expiry, duplicate, outage, disconnect/reconnect, revocation ·
-#   no secrets in logs · your normal data and Keychain items unchanged.
+# Origin 0.4.0: Origin is the management interface; HCG Server / Device Link does enrollment. Checks:
+#   swift test · release + UI-automation builds of one commit · the RELEASE app starts through
+#   LaunchServices with its Connector gateway RETIRED (nothing listens, no gateway key created) ·
+#   LEGACY regression (UI-automation build, gateway enabled explicitly with HCG_ORIGIN_LEGACY_CONNECTOR_GATEWAY=1,
+#   LOCAL DEVELOPMENT SERVICE, not HCG): TLS 1.3 pinning, pairing, approval, rejection, expiry, duplicate,
+#   outage, reconnect, revocation · the same data folder reopened by 0.4 in retired mode: records, gateway key
+#   and settings preserved, nothing listens · optional HCG Server second-device enrollment · no secrets in
+#   logs · your normal data and Keychain items unchanged.
 #
 # Isolation: temporary data folders, separate Keychain names and TLS certificate labels (all removed
 # afterwards and checked), separate ports (47711, 47712, 47811 — not Origin's 47700 or the development
@@ -89,10 +92,11 @@ cleanup() {
   [[ -n "${BLOCKER_PID:-}" ]] && kill "$BLOCKER_PID" 2>/dev/null || true
   [[ -n "${HCGDEV_PID:-}" ]] && kill "$HCGDEV_PID" 2>/dev/null || true
   [[ -n "${HCGS_PID:-}" ]] && kill "$HCGS_PID" 2>/dev/null || true
+  [[ -n "${SECOND_PID:-}" ]] && kill "$SECOND_PID" 2>/dev/null || true
   pkill -f -- "--verification-run $RUN_TAG" 2>/dev/null || true
   sleep 1
   for svc in "${KC_SERVICES[@]}"; do
-    for item in gateway-signing-key.p256 gateway-signing-key.secure-enclave session-token.development session-token.production; do
+    for item in gateway-signing-key.p256 gateway-signing-key.secure-enclave session-token.development session-token.production hcg-server-admin-token; do
       security delete-generic-password -s "$svc" -a "$item" >/dev/null 2>&1 || true
     done
     for _ in 1 2 3; do security delete-identity -c "HCG Origin TLS ($svc)" >/dev/null 2>&1 || break; done
@@ -114,7 +118,7 @@ preservation_snapshot() {
       echo "$(basename "$d"): absent"
     fi
   done
-  for item in gateway-signing-key.p256 gateway-signing-key.secure-enclave session-token.development session-token.production; do
+  for item in gateway-signing-key.p256 gateway-signing-key.secure-enclave session-token.development session-token.production hcg-server-admin-token; do
     if out=$(security find-generic-password -s "HCG Origin" -a "$item" 2>/dev/null); then
       echo "keychain HCG Origin/$item: present $(echo "$out" | grep -E '"(mdat|cdat)"' | shasum -a 256 | cut -c1-16)"
     else
@@ -201,15 +205,25 @@ codesign --verify --strict "$RELEASE_APP" && ok "release app signature verifies 
 step "Release app launches through LaunchServices"
 printf '{"listenPort": %s, "gatewayName": "Release launch check", "allowLocalNetwork": false, "centralMode": "production", "developmentServiceURL": "http://127.0.0.1:%s/api/public/origin/v1", "invitationTTLSeconds": 300, "keepRunningInBackground": false, "heartbeatIntervalSeconds": 10, "disconnectAfterSeconds": 35, "centralSyncSeconds": 4, "requestTTLSeconds": 1800}\n' "$RELEASE_PORT" "$DEV_PORT" > "$RDATA/settings.json"
 # Own Keychain name: items one ad-hoc build creates trigger an access prompt in another build.
-open -n "$RELEASE_APP" --env HCG_ORIGIN_DATA_DIR="$RDATA" --env HCG_ORIGIN_KEYCHAIN_SERVICE="$KC_RELEASE" --args --verification-run "$RUN_TAG"
+# HCG_ORIGIN_LEGACY_CONNECTOR_GATEWAY=1 is passed on purpose: release builds must ignore it (only UI-automation builds honour it).
+open -n "$RELEASE_APP" --env HCG_ORIGIN_DATA_DIR="$RDATA" --env HCG_ORIGIN_KEYCHAIN_SERVICE="$KC_RELEASE" --env HCG_ORIGIN_LEGACY_CONNECTOR_GATEWAY=1 --args --verification-run "$RUN_TAG"
 for i in $(seq 1 30); do pgrep -f -- "--verification-run $RUN_TAG" >/dev/null && break; sleep 0.5; done
 pgrep -f -- "--verification-run $RUN_TAG" >/dev/null || fail "release app did not start"
-for i in $(seq 1 30); do grep -q "Listening for Connector requests" "$RDATA/activity.jsonl" 2>/dev/null && break; sleep 0.5; done
+for i in $(seq 1 30); do grep -q "Origin started (management interface)" "$RDATA/activity.jsonl" 2>/dev/null && break; sleep 0.5; done
 pgrep -f -- "--verification-run $RUN_TAG" >/dev/null || fail "release app exited after launch"
 screencapture -x "$V/screenshots/00-release-launch-fullscreen.png" 2>/dev/null || true
-grep -q "Gateway started" "$RDATA/activity.jsonl" && ok "release app started through LaunchServices and its gateway started"
-grep -q "TLS 1.3, pinned certificate" "$RDATA/activity.jsonl" && ok "release app listens with TLS 1.3 and a pinned certificate (no cleartext listener)" \
-  || fail "release app is not listening with TLS: $(tail -3 "$RDATA/activity.jsonl")"
+grep -q "Origin started (management interface)" "$RDATA/activity.jsonl" && ok "release app started through LaunchServices as the management interface" \
+  || fail "release app did not start as the management interface: $(tail -3 "$RDATA/activity.jsonl")"
+RPID="$(pgrep -f -- "--verification-run $RUN_TAG" | head -1)"
+if lsof -nP -a -p "$RPID" -iTCP -sTCP:LISTEN 2>/dev/null | grep -q LISTEN; then
+  fail "the release app listens on a TCP port: $(lsof -nP -a -p "$RPID" -iTCP -sTCP:LISTEN | tail -n +2)"
+fi
+ok "the release app opens no listening port, even with HCG_ORIGIN_LEGACY_CONNECTOR_GATEWAY=1 set (its Connector gateway is retired; port $RELEASE_PORT stays free)"
+grep -q "LEGACY Connector gateway" "$RDATA/activity.jsonl" && fail "the release app started the legacy gateway"
+for item in gateway-signing-key.p256 gateway-signing-key.secure-enclave; do
+  security find-generic-password -s "$KC_RELEASE" -a "$item" >/dev/null 2>&1 && fail "the release app created a gateway key ($item)"
+done
+ok "the release app created no gateway key"
 pkill -f -- "--verification-run $RUN_TAG" || true
 sleep 1
 
@@ -223,13 +237,14 @@ ADMIN="$(cat "$WORK/devservice/admin-token")"
 admin() { curl -sf -X "$1" -H "X-HCG-Dev-Admin: $ADMIN" -H "Content-Type: application/json" ${3:+-d "$3"} "http://127.0.0.1:$DEV_PORT/dev/v1/admin/$2"; }
 ok "development service on 127.0.0.1:$DEV_PORT"
 
-step "Launch the UI-automation build of the same commit"
+step "LEGACY regression: UI-automation build with the retired Connector gateway enabled explicitly"
+note "the scenario below exercises Origin's former hcg-origin/2 gateway only to prove its records survive the upgrade; it is not how devices enroll in 0.4"
 printf '{"listenPort": %s, "gatewayName": "MacBook Pro (verification)", "allowLocalNetwork": false, "centralMode": "production", "developmentServiceURL": "http://127.0.0.1:%s/api/public/origin/v1", "invitationTTLSeconds": 300, "keepRunningInBackground": false, "heartbeatIntervalSeconds": 10, "disconnectAfterSeconds": 20, "centralSyncSeconds": 2, "requestTTLSeconds": 1800}\n' "$GW_PORT" "$DEV_PORT" > "$DATA/settings.json"
 # Port conflict: a placeholder listener started by THIS script occupies the gateway port first.
 python3 -c 'import socket,time,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(1); time.sleep(600)' "$GW_PORT" &
 BLOCKER_PID=$!
 sleep 1
-HCG_ORIGIN_DATA_DIR="$DATA" HCG_ORIGIN_AUTOMATION_DIR="$AUTO" HCG_ORIGIN_KEYCHAIN_SERVICE="$KC_SERVICE" \
+HCG_ORIGIN_DATA_DIR="$DATA" HCG_ORIGIN_AUTOMATION_DIR="$AUTO" HCG_ORIGIN_KEYCHAIN_SERVICE="$KC_SERVICE" HCG_ORIGIN_LEGACY_CONNECTOR_GATEWAY=1 \
   "$AUTO_APP/Contents/MacOS/HCGOrigin" > "$V/logs/app.log" 2>&1 &
 APP_PID=$!
 for i in $(seq 1 60); do [[ -f "$AUTO/ready.json" ]] && break; sleep 0.5; done
@@ -431,54 +446,126 @@ cmd selectFirstDevice
 shot 10-device-revoked
 cmd select activity
 shot 11-activity
+cmd state
+LEGACY_RECORDS="$(field legacyRecords)"; LEGACY_FP="$(field gatewayFingerprint)"
+cp "$DATA/settings.json" "$WORK/settings-before-upgrade.json"
+
+step "Upgrade: the same data folder opened by Origin 0.4 (gateway retired)"
+cmd quit
+sleep 1.5
+APP_PID=""
+rm -f "$AUTO/ready.json"
+HCG_ORIGIN_DATA_DIR="$DATA" HCG_ORIGIN_AUTOMATION_DIR="$AUTO" HCG_ORIGIN_KEYCHAIN_SERVICE="$KC_SERVICE" \
+  "$AUTO_APP/Contents/MacOS/HCGOrigin" > "$V/logs/app-retired.log" 2>&1 &
+APP_PID=$!
+for i in $(seq 1 60); do [[ -f "$AUTO/ready.json" ]] && break; sleep 0.5; done
+[[ -f "$AUTO/ready.json" ]] || fail "automation build did not become ready (retired mode)"
+cmd state
+[[ "$(field connectorGateway)" == "retired" && "$(field listener)" == "retired" ]] || fail "0.4 did not start retired (gateway=$(field connectorGateway), listener=$(field listener))"
+[[ "$(field legacyRecords)" == "$LEGACY_RECORDS" ]] || fail "legacy records changed: before $LEGACY_RECORDS, after $(field legacyRecords)"
+[[ -n "$LEGACY_FP" && "$(field gatewayFingerprint)" == "$LEGACY_FP" ]] || fail "the gateway key changed or was lost"
+cmp -s "$WORK/settings-before-upgrade.json" "$DATA/settings.json" || fail "settings changed on upgrade"
+lsof -nP -a -p "$APP_PID" -iTCP -sTCP:LISTEN 2>/dev/null | grep -q LISTEN && fail "Origin 0.4 listens on a TCP port"
+CODE="$(curl -s -m 3 -o /dev/null -w '%{http_code}' "https://127.0.0.1:$GW_PORT/origin/v1/enroll" -k || true)"
+[[ "$CODE" == "000" ]] || fail "something still answers on the old gateway port $GW_PORT (HTTP $CODE)"
+ok "records ($LEGACY_RECORDS devices/requests), gateway key ${LEGACY_FP:0:16}… and settings preserved unchanged; nothing listens (port $GW_PORT free)"
+ALLOW_FAIL=1 cmd startPairing
+[[ "$(field ok)" == "false" ]] || fail "Origin 0.4 still pairs devices itself"
+ok "Origin 0.4 refuses to pair devices itself: $(field error | cut -c1-120)"
+set +e; client connect --count 1 --profile approved > "$V/logs/client-after-upgrade.log" 2>&1; rc=$?; set -e
+[[ $rc != 0 ]] && ok "the legacy test client can no longer reach Origin (nothing listens)" || fail "legacy client still connected"
+cmd select overview
+shot 16-overview-retired-gateway
+cmd showLegacy
+cmd select devices
+cmd selectFirstDevice
+shot 17-legacy-records-read-only
+cmd showServer
 
 if [[ -n "$HCG_SERVER_SRC" ]]; then
-  step "HCG Server Device Link through Origin (real agent, MOCK HCG identities — not HCG)"
+  step "Second device through HCG Server (real agents; second computer installed from the package HCG Server offers)"
   command -v go >/dev/null || fail "--hcg-server needs Go 1.25+ (https://go.dev/dl/)"
-  (cd "$HCG_SERVER_SRC" && go build -o "$WORK/hcgs-fixture" ./cmd/hcg-devicelink-fixture && go build -o "$WORK/hcgs-device" ./cmd/hcg-devicelink-testdevice) \
-    > "$V/logs/hcg-server-build.log" 2>&1 || fail "could not build the HCG Server fixture/test device (see logs/hcg-server-build.log)"
-  "$WORK/hcgs-fixture" -out "$WORK/hcgs.json" -data-dir "$WORK/hcgs-agent" -invitations 1 > "$V/logs/hcg-server-fixture.log" 2>&1 &
+  HS="$WORK/hcg-server"; mkdir -p "$HS/pkg" "$HS/host" "$HS/second" "$HS/second-pkg"
+  ARCH="$(uname -m)"; [[ "$ARCH" == x86_64 ]] && GOARCH=amd64 || GOARCH=arm64
+  (cd "$HCG_SERVER_SRC" && go build -o "$HS/hcg-agent" ./cmd/hcg-agent && go build -o "$HS/hcgs-device" ./cmd/hcg-devicelink-testdevice \
+     && VERSION=$(grep -o 'AgentVersion = "[^"]*"' contracts/v1/contracts.go | cut -d'"' -f2) \
+     && stage=$(mktemp -d) && CGO_ENABLED=0 GOOS=darwin GOARCH=$GOARCH go build -trimpath -o "$stage/hcg-agent" ./cmd/hcg-agent \
+     && cp config/config.sample.json docs/SECOND-DEVICE.md "$stage/" \
+     && tar -C "$stage" -czf "$HS/pkg/hcg-agent-$VERSION-darwin-$GOARCH.tar.gz" hcg-agent config.sample.json SECOND-DEVICE.md \
+     && echo "$VERSION" > "$HS/version") > "$V/logs/hcg-server-build.log" 2>&1 || fail "could not build HCG Server (see logs/hcg-server-build.log)"
+  PKG="hcg-agent-$(cat "$HS/version")-darwin-$GOARCH.tar.gz"
+  python3 - "$HS/pkg" "$PKG" "darwin/$GOARCH" "$(cat "$HS/version")" <<'PY'
+import hashlib, json, os, sys
+d, name, plat, ver = sys.argv[1:]
+data = open(os.path.join(d, name), "rb").read()
+json.dump([{"name": name, "platform": plat, "version": ver, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "support": "supported"}],
+          open(os.path.join(d, "manifest.json"), "w"))
+PY
+  ok "built HCG Server $(cat "$HS/version") from $(cd "$HCG_SERVER_SRC" && git rev-parse --short HEAD) and its $PKG package (same layout as scripts/package-agent.sh, into a temporary folder)"
+  # Test agents: temporary data folders, file credential store (no Keychain), their own loopback ports.
+  HCG_PACKAGES_DIR="$HS/pkg" "$HS/hcg-agent" run --data-dir "$HS/host" --credential-store file --name "Verification host" \
+    --admin-listen 127.0.0.1:47721 --peer-listen 127.0.0.1:47722 > "$V/logs/hcg-server-host.log" 2>&1 &
   HCGS_PID=$!
-  for i in $(seq 1 60); do [[ -s "$WORK/hcgs.json" ]] && break; sleep 0.5; done
-  [[ -s "$WORK/hcgs.json" ]] || fail "HCG Server fixture did not start"
-  LINK=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["adminUrl"] + "/#token=" + d["adminToken"])' "$WORK/hcgs.json")
-  ok "real HCG Server agent started (fixture; HCG identities are mock tokens, test use only)"
+  for i in $(seq 1 60); do LINK="$("$HS/hcg-agent" admin-url --data-dir "$HS/host" --credential-store file 2>/dev/null || true)"; [[ "$LINK" == http* ]] && curl -sf http://127.0.0.1:47721/healthz >/dev/null && break; sleep 0.5; done
+  [[ "$LINK" == http* ]] || fail "HCG Server host agent did not start"
   cmd connectServerLink "$LINK"
   wait_for server "reachable" "HCG Server connection"
-  ok "Origin connected to HCG Server's owner API on 127.0.0.1 and verified it with a real request"
+  wait_for serverPackages "$PKG" "package offered by HCG Server"
+  ok "Origin connected to HCG Server's owner API (127.0.0.1:47721) as the local owner; HCG Server offers $(field serverPackages)"
+  cmd addDevice computer
   cmd serverInvitation
-  [[ -s "$AUTO/server-invitation.txt" ]] || fail "no HCG Server invitation"
-  # Talk to the test device over two FIFOs (works with macOS's bash 3.2, which has no coproc).
+  shot 18-add-device-computer
+  cmd savePackage "$PKG"
+  tar -xzf "$(cat "$AUTO/package-path.txt")" -C "$HS/second-pkg"
+  ok "Origin saved $PKG from HCG Server (SHA-256 verified against HCG Server's manifest) and it was unpacked as the second computer"
+  "$HS/second-pkg/hcg-agent" run --data-dir "$HS/second" --credential-store file --name "Second Mac (verification)" \
+    --admin-listen 127.0.0.1:47723 --peer-listen 127.0.0.1:47724 > "$V/logs/hcg-server-second.log" 2>&1 &
+  SECOND_PID=$!
+  for i in $(seq 1 60); do curl -sf http://127.0.0.1:47723/healthz >/dev/null && break; sleep 0.5; done
+  SECOND_FP="$("$HS/second-pkg/hcg-agent" fingerprint --data-dir "$HS/second" --credential-store file 2>/dev/null | tail -1 | tr -d ' \n' | tr 'A-F' 'a-f')"
+  "$HS/second-pkg/hcg-agent" join "$(cat "$AUTO/server-invitation.txt")" --data-dir "$HS/second" --credential-store file --wait=false \
+    > "$V/logs/hcg-server-join.log" 2>&1 || fail "join failed: $(cat "$V/logs/hcg-server-join.log")"
+  cmd closeAddDevice
+  cmd serverSync
+  wait_for serverComputersPending "Second Mac" "computer join request in Origin"
+  cmd select requests
+  shot 19-computer-request
+  cmd approveFirstComputer "$SECOND_FP"
+  ok "approved in Origin after comparing the key with the second computer's own \`hcg-agent fingerprint\` (${SECOND_FP:0:16}…), grant health.read only"
+  for i in $(seq 1 40); do cmd checkFirstComputer; [[ "$(field serverComputers)" == *verified* ]] && break; sleep 0.5; done
+  [[ "$(field serverComputers)" == *"enrolled-here/verified/health.read"* ]] || fail "second computer not verified: $(field serverComputers)"
+  ok "HCG Server verified the second computer over pinned mutual TLS: $(field serverComputers)"
+  cmd select devices
+  shot 20-computer-enrolled
+  "$HS/hcg-agent" link dev-mode on --i-approve-local-development-pairing --data-dir "$HS/host" --credential-store file > "$V/logs/hcg-server-devmode.log" 2>&1
+  cmd serverInvitation
   mkfifo "$WORK/hcgdev.in" "$WORK/hcgdev.out"
-  "$WORK/hcgs-device" --fixture "$WORK/hcgs.json" < "$WORK/hcgdev.in" > "$WORK/hcgdev.out" 2>"$V/logs/hcg-server-testdevice.log" &
+  "$HS/hcgs-device" --fixture "$WORK/no-fixture.json" < "$WORK/hcgdev.in" > "$WORK/hcgdev.out" 2>"$V/logs/hcg-server-testdevice.log" &
   HCGDEV_PID=$!
   exec 7>"$WORK/hcgdev.in" 8<"$WORK/hcgdev.out"
   dev() { echo "$*" >&7; local line; IFS= read -r -t 30 line <&8 || fail "HCG Server test device did not answer '$1'"; echo "$line"; }
-  PAIR=$(dev pair "$(cat "$AUTO/server-invitation.txt")" hcg.sentinel MacBook_test_device)
+  PAIR=$(dev pair "$(cat "$AUTO/server-invitation.txt")" hcg.sentinel Verification_iPhone)
   echo "$PAIR" | grep -q '"ok":true' || fail "Device Link pairing request failed: $PAIR"
-  ok "a Device Link test device requested pairing (HCG Server verified its signature, mock HCG token and mock ERP permission)"
   cmd serverSync
-  wait_for serverPending "MacBook test device" "pending Device Link request in Origin"
-  cmd showServer
+  wait_for serverPending "Verification iPhone" "pending Device Link request in Origin"
   cmd select requests
-  shot 14-hcg-server-request
+  shot 21-app-request-local-development
   cmd approveFirstServerPairing
-  ST=$(dev status)
-  echo "$ST" | grep -q '"approved"' || fail "device not approved: $ST"
-  HB=$(dev heartbeat)
-  echo "$HB" | grep -q '"ok":true' || fail "approved device's heartbeat failed: $HB"
-  cmd serverSync
-  wait_for serverDevices "=online" "Device Link device online"
-  ok "owner approved in Origin (fingerprint confirmed, attributed to the signed-in owner); the device is online"
-  cmd select devices
-  shot 15-hcg-server-devices
+  echo "$(dev status)" | grep -q '"approved"' || fail "app not approved"
+  echo "$(dev heartbeat)" | grep -q '"ok":true' || fail "approved app's heartbeat failed"
   ACT=$(dev action)
-  echo "$ACT" | grep -q "action_execution_disabled" && ok "remote action refused by HCG Server (execution disabled)" || fail "action not refused: $ACT"
+  echo "$ACT" | grep -q '"ok":false' || fail "action not refused: $ACT"
+  ok "Device Link app (LOCAL DEVELOPMENT on this test server, not an HCG account) approved in Origin; heartbeat ok; action refused ($(echo "$ACT" | grep -o '"code":"[a-z_]*"'))"
+  cmd revokeFirstComputer
   cmd revokeFirstServerDevice
-  HB2=$(dev heartbeat)
-  echo "$HB2" | grep -q "device_revoked" && ok "revoked from Origin; the device's next request is refused (device_revoked)" || fail "revocation not enforced: $HB2"
+  echo "$(dev heartbeat)" | grep -q "device_revoked" || fail "app revocation not enforced"
+  cmd serverSync
+  [[ "$(field serverComputers)" == *"/revoked/"* ]] || fail "computer not shown as removed: $(field serverComputers)"
+  ok "removed the computer and revoked the app from Origin; HCG Server enforces both"
+  cmd select activity
+  shot 22-activity-hcg-server
   echo quit >&7; exec 7>&- 8<&-
-  kill "$HCGS_PID" 2>/dev/null || true; HCGS_PID=""; HCGDEV_PID=""
+  kill "$HCGS_PID" "$SECOND_PID" 2>/dev/null || true; HCGS_PID=""; SECOND_PID=""; HCGDEV_PID=""
 fi
 
 step "Background operation setting"
@@ -499,8 +586,13 @@ p = json.loads(base64.urlsafe_b64decode(body))
 print(p["s"])
 PY
 )
-if grep -rqF "$SECRETS" "$DATA" "$V/logs/app.log" 2>/dev/null; then fail "an invitation secret appears in Origin's data or log"; fi
+if grep -rqF "$SECRETS" "$DATA" "$V/logs/app.log" "$V/logs/app-retired.log" 2>/dev/null; then fail "an invitation secret appears in Origin's data or log"; fi
 if grep -rqF "hcgdev_tok_" "$DATA" "$V/logs/app.log" 2>/dev/null; then fail "a session token appears in Origin's data or log"; fi
+if [[ -n "${LINK:-}" ]]; then
+  SERVER_TOKEN="${LINK#*#token=}"
+  if grep -rqF "$SERVER_TOKEN" "$DATA" "$V/logs/app.log" "$V/logs/app-retired.log" 2>/dev/null; then fail "HCG Server's owner token appears in Origin's data or log"; fi
+  ok "HCG Server's owner token is in neither Origin's data folder nor its logs (it is kept in the Keychain only)"
+fi
 ok "no invitation secret or session token in Origin's data folder or log"
 
 cmd quit

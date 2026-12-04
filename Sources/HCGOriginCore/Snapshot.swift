@@ -10,6 +10,15 @@ public enum ListenerState: Equatable, Sendable {
     case stopped
     case listening(address: String, localNetwork: Bool)
     case failed(String)
+    /// Origin's own Connector gateway is retired (0.4.0): nothing listens. Devices enroll through HCG Server.
+    case retired
+}
+
+/// Whether Origin runs its own `hcg-origin/2` Connector gateway. Since 0.4.0 devices enroll and communicate through
+/// HCG Server Device Link; Origin's gateway is retired and runs only when explicitly enabled (legacy, development).
+public enum ConnectorGatewayMode: String, Sendable, Equatable {
+    case retired
+    case legacyEnabled
 }
 
 public enum CentralReachability: Equatable, Sendable {
@@ -73,7 +82,10 @@ public struct GatewaySnapshot: Equatable, Sendable {
     public var selfTest: SelfTestResult?
     public var server: HCGServerSnapshot
     public var permissions: [OriginFeature: PermissionDecision]
+    public var connectorGateway: ConnectorGatewayMode
 
+    /// Records from the retired gateway exist (kept unchanged, shown read-only).
+    public var hasLegacyRecords: Bool { !requests.isEmpty || !devices.isEmpty }
     public var environment: String { settings.centralMode.wireEnvironment }
     public var isDevelopment: Bool { settings.centralMode == .development }
     public var openRequestCount: Int { requests.filter(\.isOpen).count }

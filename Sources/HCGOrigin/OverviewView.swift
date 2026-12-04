@@ -9,9 +9,27 @@ struct OverviewView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                SectionHeader(title: "Overview", subtitle: "Gateway status, central connection and enrolled devices on this Mac.",
-                              trailing: AnyView(PairingButton(s: s)))
+                SectionHeader(title: "Overview", subtitle: "HCG Server on this Mac, its computers and HCG apps, and your HCG account.",
+                              trailing: AnyView(AddDeviceButton(s: s)))
                 VStack(alignment: .leading, spacing: 16) {
+                    if s.connectorGateway == .retired {
+                        HStack(spacing: 12) {
+                            MetricTile(label: "Computers", value: "\(s.server.enrolledComputers.filter { !$0.isRevoked }.count)",
+                                       detail: "Joined HCG Server and not removed", tone: s.server.enrolledComputers.contains { !$0.isRevoked } ? .ok : .neutral)
+                            MetricTile(label: "HCG apps", value: "\(s.server.installations.filter { $0.state != "revoked" }.count)",
+                                       detail: "\(s.server.installations.filter { $0.state == "online" }.count) online (Device Link)")
+                            MetricTile(label: "Pending requests", value: "\(s.server.pendingCount)",
+                                       detail: "Waiting for your review", tone: s.server.pendingCount > 0 ? .warn : .neutral)
+                            MetricTile(label: "Removed / revoked",
+                                       value: "\(s.server.computers.filter(\.isRevoked).count + s.server.installations.filter { $0.state == "revoked" }.count)",
+                                       detail: "HCG Server refuses their requests")
+                        }
+                        HStack(alignment: .top, spacing: 16) {
+                            HCGServerPanel(s: s)
+                            CentralPanel(s: s)
+                        }
+                        LegacyGatewayPanel(s: s)
+                    } else {
                     HStack(spacing: 12) {
                         MetricTile(label: "Connected", value: "\(s.connectedCount)",
                                    detail: "Authenticated contact in the last \(s.settings.disconnectAfterSeconds) s",
@@ -27,7 +45,8 @@ struct OverviewView: View {
                         CentralPanel(s: s)
                     }
                     HCGServerPanel(s: s)
-                    if case .unavailable(let reason) = s.pairing {
+                    }
+                    if s.connectorGateway == .legacyEnabled, case .unavailable(let reason) = s.pairing {
                         Panel("Pairing") {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: "lock.fill").foregroundStyle(HCG.warn)
@@ -81,7 +100,7 @@ struct GatewayPanel: View {
     @EnvironmentObject var model: AppModel
     let s: GatewaySnapshot
     var body: some View {
-        Panel("Gateway") {
+        Panel("Legacy Connector gateway") {
             HStack(spacing: 10) {
                 StatusDot(tone: tone, pulsing: tone == .ok)
                 Text(title).font(.headline)
@@ -104,18 +123,19 @@ struct GatewayPanel: View {
             }
         }
     }
-    var tone: Tone { switch s.listener { case .listening: return .ok; case .stopped: return .neutral; case .failed: return .err } }
+    var tone: Tone { switch s.listener { case .listening: return .ok; case .stopped, .retired: return .neutral; case .failed: return .err } }
     var title: String {
         switch s.listener {
-        case .listening: return "Running"
+        case .listening: return "Running (legacy)"
         case .stopped: return "Stopped"
         case .failed: return "Listener failed"
+        case .retired: return "Retired"
         }
     }
     var address: String {
         switch s.listener {
         case .listening(let a, _): return a
-        case .stopped: return "—"
+        case .stopped, .retired: return "—"
         case .failed(let e): return e
         }
     }

@@ -1,7 +1,7 @@
 import XCTest
 @testable import HCGOriginProtocol
 
-/// docs/contract/hcg-origin-contract-3.json is what the Connector and main HCG teams implement.
+/// docs/contract/hcg-origin-contract-4.json is what the Connector and main HCG teams implement.
 /// This test fails if the code and that file drift apart.
 final class ContractTests: XCTestCase {
     var contract: [String: Any] = [:]
@@ -9,7 +9,7 @@ final class ContractTests: XCTestCase {
     override func setUpWithError() throws {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("docs/contract/hcg-origin-contract-3.json")
+            .appendingPathComponent("docs/contract/hcg-origin-contract-4.json")
         let data = try Data(contentsOf: url)
         contract = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
@@ -24,6 +24,10 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(v["capabilityCatalogue"] as? String, HCGOriginContract.capabilityCatalogue)
         XCTAssertEqual(v["invitationCodePrefix"] as? String, InvitationCode.prefix)
         XCTAssertEqual(v["invitationVersion"] as? Int, 2)
+        XCTAssertEqual(v["deviceLinkProtocol"] as? String, HCGOriginContract.deviceLinkProtocol)
+        let life = section("lifecycle")
+        XCTAssertEqual(life["connectorProtocol"] as? String, "retired")
+        XCTAssertEqual(life["centralAPI"] as? String, "withdrawn")
     }
 
     func testTransportHeadersPathsAndBodies() {
@@ -89,10 +93,11 @@ final class ContractTests: XCTestCase {
     }
 
     func testEngineEmitsOnlyContractEventTypes() throws {
-        let engine = URL(fileURLWithPath: #filePath)
+        let core = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/HCGOriginCore/GatewayEngine.swift")
-        let source = try String(contentsOf: engine, encoding: .utf8)
+            .appendingPathComponent("Sources/HCGOriginCore")
+        let source = try ["GatewayEngine.swift", "GatewayEngine+HCGServer.swift"]
+            .map { try String(contentsOf: core.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
         let regex = try NSRegularExpression(pattern: "\"(gateway\\.[a-z_.]+)\"")
         let found = Set(regex.matches(in: source, range: NSRange(source.startIndex..., in: source)).compactMap {
             Range($0.range(at: 1), in: source).map { String(source[$0]) }

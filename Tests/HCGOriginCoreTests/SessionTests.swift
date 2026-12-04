@@ -73,7 +73,7 @@ final class SessionTests: XCTestCase {
         let snap = await h.snapshot()
         XCTAssertNil(snap.account)
         XCTAssertTrue(snap.activity.contains { $0.title == "HCG session ended" })
-        let d = await h.engine.checkPermission(.devicesEnroll)
+        let d = await h.engine.checkPermission(.devicesManage)
         XCTAssertEqual(d.reason, "not_signed_in")
         endpoint.server.stop()
     }

@@ -1,0 +1,250 @@
+{
+  "contract": "hcg-origin-contract/4",
+  "status": "Revision 4 (Origin 0.4.0) reconciles Origin with HCG Server. Origin is the owner-facing management interface; HCG Server / Device Link (hcg.devicelink/1) does enrollment and communication; the Connector side of enrollment is the HCGDeviceLink client in HCG apps or `hcg-agent join` on another computer; HCG Connect + ERP own identity, admission, permissions and revocation. RETIRED: Origin's own Connector gateway hcg-origin/2 (kept below only to document the legacy records Origin preserves; not started unless explicitly enabled for regression tests). WITHDRAWN: the proposed central API hcg-origin-central/1 (never implemented by main HCG; Device Link's existing central path replaces it). Feature keys for hcg.origin: PROPOSED, reduced to four (main-site docs/hcg-origin/registration-proposal.md, revision 4).",
+  "documents": [
+    "docs/RECONCILIATION.md",
+    "docs/CENTRAL-HANDOFF.md",
+    "docs/PROTOCOL.md (retired hcg-origin/2, reference only)"
+  ],
+  "versions": {
+    "connectorProtocol": "hcg-origin/2",
+    "centralAPI": "hcg-origin-central/1",
+    "capabilityCatalogue": "hcg-origin-capabilities/1",
+    "invitationCodePrefix": "hcgo2-",
+    "invitationVersion": 2,
+    "revision": 4,
+    "deviceLinkProtocol": "hcg.devicelink/1"
+  },
+  "identity": {
+    "keyAlgorithm": "ECDSA P-256 with SHA-256 (DER signatures)",
+    "fingerprint": "lowercase hex SHA-256 of the SubjectPublicKeyInfo DER",
+    "checkCode": "first 4 bytes of SHA-256(\"hcg-origin-check-v1|\" + gatewayFingerprint + \"|\" + deviceFingerprint + \"|\" + invitationId) as big-endian UInt32 mod 1000000, shown as \"ddd ddd\""
+  },
+  "transport": {
+    "tls13Pinned": "tls13-pinned",
+    "cleartextLoopbackDevelopment": "cleartext-loopback-dev",
+    "tlsMinimumVersion": "TLS 1.3",
+    "tlsPin": "SHA-256 of the server certificate SubjectPublicKeyInfo equals the invitation field tfp; no CA validation and no fallback",
+    "channelBinding": "signed response bodies carry tlsFingerprint, which must equal the pinned value"
+  },
+  "headers": {
+    "protocolVersion": "x-hcg-protocol",
+    "keyFingerprint": "x-hcg-key-fingerprint",
+    "timestamp": "x-hcg-timestamp",
+    "nonce": "x-hcg-nonce",
+    "signature": "x-hcg-signature",
+    "invitationProof": "x-hcg-invitation-proof",
+    "requestNonce": "x-hcg-request-nonce",
+    "publicKey": "x-hcg-public-key"
+  },
+  "signing": {
+    "requestInput": "HCG-ORIGIN-REQUEST-V1\\n<METHOD>\\n<path>\\n<timestamp>\\n<nonce>\\n<signer fingerprint>\\n<hex SHA-256 of body>",
+    "responseInput": "HCG-ORIGIN-RESPONSE-V1\\n<status>\\n<request nonce>\\n<timestamp>\\n<gateway fingerprint>\\n<hex SHA-256 of body>",
+    "invitationProof": "base64url HMAC-SHA256(HKDF-SHA256(ikm=secret, salt=\"hcg-origin-invitation-proof-v1\", info=invitationId, 32), requestInput)",
+    "invitationSecretHash": "hex SHA-256(\"hcg-origin-invitation-secret-v1:\" + secret)",
+    "maxClockSkewSeconds": 120,
+    "nonceRetentionSeconds": 300
+  },
+  "timing": {
+    "invitationDefaultSeconds": 300,
+    "invitationMinimumSeconds": 60,
+    "invitationMaximumSeconds": 900,
+    "invitationFailedProofLimit": 5,
+    "requestDecisionSeconds": 1800,
+    "disconnectAfterSeconds": 35,
+    "admissionMaxAgeSeconds": 900
+  },
+  "connectorPaths": {
+    "enroll": "/origin/v1/enroll",
+    "enrollmentStatus": "/origin/v1/enrollment-status",
+    "heartbeat": "/origin/v1/heartbeat"
+  },
+  "bodyTypes": {
+    "enroll": "hcg.origin.enroll/1",
+    "enrollmentStatus": "hcg.origin.enrollment-status/1",
+    "heartbeat": "hcg.origin.heartbeat/1"
+  },
+  "centralPaths": {
+    "health": "GET health",
+    "account": "GET account",
+    "registerGateway": "POST gateways",
+    "submitEnrollment": "POST enrollments",
+    "enrollment": "GET enrollments/{enrollmentId}",
+    "gatewayDevices": "GET gateways/{gatewayId}/devices",
+    "gatewayEvents": "POST gateways/{gatewayId}/events"
+  },
+  "capabilities": {
+    "enrollable": [
+      "connection.presence",
+      "device.status.report"
+    ],
+    "neverEnrollable": [
+      "agent.execute"
+    ],
+    "executionLikeRule": "any id equal to agent.execute, starting with agent., or containing exec, command or shell is refused"
+  },
+  "states": {
+    "connectorEnrollment": [
+      "received",
+      "awaiting_decision",
+      "approved",
+      "rejected",
+      "expired",
+      "failed"
+    ],
+    "centralEnrollment": [
+      "pending_review",
+      "approved",
+      "rejected",
+      "expired"
+    ],
+    "centralDevice": [
+      "active",
+      "revoked"
+    ]
+  },
+  "connectorErrorCodes": [
+    "bad_request",
+    "unauthenticated",
+    "stale_request",
+    "replayed_request",
+    "wrong_gateway",
+    "invitation_unknown",
+    "invitation_expired",
+    "invitation_used",
+    "invitation_cancelled",
+    "invalid_invitation_proof",
+    "invalid_signature",
+    "already_enrolled",
+    "enrollment_pending",
+    "unknown_request",
+    "unknown_device",
+    "device_revoked",
+    "device_blocked_locally",
+    "capability_not_granted",
+    "not_found",
+    "pairing_unavailable",
+    "admission_unverified",
+    "local_network_disabled",
+    "address_not_allowed",
+    "environment_inactive"
+  ],
+  "centralErrorCodes": [
+    "unauthorized",
+    "account_not_permitted",
+    "gateway_not_registered",
+    "gateway_signature_invalid",
+    "device_signature_invalid",
+    "duplicate_enrollment",
+    "service_unavailable",
+    "not_found",
+    "invalid_input"
+  ],
+  "gatewayEventTypes": [
+    "gateway.device.connected",
+    "gateway.device.reconnected",
+    "gateway.device.disconnected",
+    "gateway.device.revocation_enforced",
+    "gateway.device.blocked_locally",
+    "gateway.device.unblocked_locally",
+    "gateway.enrollment.expired_locally",
+    "gateway.server.connected",
+    "gateway.server.disconnected",
+    "gateway.server.unreachable",
+    "gateway.server.invitation_created",
+    "gateway.server.pairing_approved",
+    "gateway.server.pairing_rejected",
+    "gateway.server.installation_revoked",
+    "gateway.server.computer_approved",
+    "gateway.server.computer_rejected",
+    "gateway.server.computer_revoked"
+  ],
+  "originFeatures": {
+    "productId": "hcg.origin",
+    "accessClass": "operational",
+    "keys": [
+      "origin.app.access",
+      "origin.devices.manage",
+      "origin.audit.read",
+      "origin.actions.approve"
+    ],
+    "disabled": [
+      "origin.actions.approve"
+    ],
+    "check": "POST {ecosystem}/check {org_id, product_id:'hcg.origin', feature_key} with the caller's own HCG Connect token; only allowed === true allows; allow cached 60 s, denial 10 s; 401 clears the cache; anything else refuses",
+    "enforcement": {
+      "origin.app.access": [
+        "connect HCG Server",
+        "check a computer",
+        "save an agent package"
+      ],
+      "origin.devices.manage": [
+        "create HCG Server invitation",
+        "approve computer or Device Link pairing (strict)",
+        "reject / revoke / remove (access reduction)"
+      ],
+      "origin.audit.read": [
+        "activity and audit views (reserved; not enforced locally while not signed in)"
+      ]
+    },
+    "ownerAuthority": "Signed in: central /check must allow (fail closed). Not signed in and Origin's production HCG Connect client not configured: the local owner of this Mac acts with HCG Server's owner credential (labelled 'not an HCG account'), exactly as HCG Server's own console and CLI do. Production client configured: sign-in required for non-reducing actions.",
+    "accessReduction": "reject/revoke/block are refused only on an explicit central denial; an outage or missing sign-in never prevents removing access",
+    "execution": "origin.actions.approve is never requested while ExecutionPolicy.enabledInThisBuild is false; no role or licence overrides it",
+    "replacedKeys": {
+      "origin.gateway.manage": "withdrawn (no Origin gateway)",
+      "origin.devices.enroll": "origin.devices.manage",
+      "origin.requests.review": "origin.devices.manage",
+      "origin.devices.read": "origin.app.access",
+      "origin.gateway.diagnostics": "withdrawn",
+      "origin.server.connect": "origin.app.access",
+      "origin.settings.admin": "withdrawn (local settings only)"
+    },
+    "organisation": "org_id comes from GET {ecosystem}/me (cached revalidate_after_seconds, max 300): exactly one organisation -> that UUID; otherwise an active founder_owner_all_products policy -> 00000000-0000-0000-0000-000000000000; otherwise refused locally (no_organisation / organisation_required). Origin never invents or stores an organisation."
+  },
+  "hcgServer": {
+    "protocol": "hcg.devicelink/1",
+    "ownerAPI": "loopback HTTP with HCG Server's bearer admin token (HCG Server SECURITY.md)",
+    "routes": [
+      "GET /healthz",
+      "GET /api/v1/device",
+      "GET /api/v1/link/status",
+      "GET /api/v1/link/pairings",
+      "POST /api/v1/link/pairings/{id}/approve",
+      "POST /api/v1/link/pairings/{id}/reject",
+      "GET /api/v1/link/installations",
+      "POST /api/v1/link/installations/{id}/revoke",
+      "POST /api/v1/pairing/invitations",
+      "GET /api/v1/pairing/requests",
+      "POST /api/v1/pairing/requests/{id}/approve",
+      "POST /api/v1/pairing/requests/{id}/reject",
+      "GET /api/v1/devices",
+      "POST /api/v1/devices/{id}/check",
+      "DELETE /api/v1/devices/{id}",
+      "GET /api/v1/packages",
+      "GET /api/v1/packages/{name}"
+    ],
+    "approval": "owner authority (see originFeatures.ownerAuthority) + origin.devices.manage when signed in + the key fingerprint the owner compared must equal the request's; computer grants must be a subset of what the computer requested",
+    "localDevelopment": "Installations with authority 'local-development' are labelled 'LOCAL DEVELOPMENT — not an HCG account (this server only)'; HCG Server refuses link.actions.request for them",
+    "packages": "Origin offers only packages HCG Server lists (manifest-matched); downloads are SHA-256 verified; nothing is installed or run by Origin"
+  },
+  "lifecycle": {
+    "connectorProtocol": "retired",
+    "centralAPI": "withdrawn",
+    "deviceLinkProtocol": "in use (HCG Server)",
+    "legacyRecords": "state.json devices/requests, the gateway key and settings are kept unchanged and shown read-only; no new gateway key is created"
+  },
+  "auditDelivery": "Events are recorded on this Mac (activity log + audit outbox). With hcg-origin-central/1 withdrawn there is no central endpoint for Origin's events; HCG Server's own Device Link records stay authoritative. See CENTRAL-HANDOFF revision 4, item O-A1.",
+  "production": {
+    "requires": [
+      "HCGConnectClientID",
+      "HCGConnectRedirectURI",
+      "HCGConnectIssuer",
+      "HCGEcosystemAPIBase"
+    ],
+    "account": "GET {ecosystem}/me (user.id, email, display_name) after HCG Connect sign-in",
+    "notRequired": [
+      "HCGCentralOriginAPIBase (withdrawn; legacy gateway only)"
+    ],
+    "issued": "none"
+  }
+}

@@ -121,6 +121,8 @@ public final class MemorySecretStore: SecretStore, @unchecked Sendable {
     public func read(_ name: String) throws -> Data? { lock.lock(); defer { lock.unlock() }; return items[name] }
     public func write(_ name: String, _ value: Data) throws { lock.lock(); defer { lock.unlock() }; items[name] = value }
     public func delete(_ name: String) throws { lock.lock(); defer { lock.unlock() }; items[name] = nil }
+    /// Names and values currently stored (tests compare before/after to prove nothing was created or changed).
+    public var contents: [String: Data] { lock.lock(); defer { lock.unlock() }; return items }
 }
 
 /// The gateway's long-lived identity key.
@@ -140,6 +142,17 @@ public struct GatewayIdentity: Sendable {
         public var description: String {
             switch self { case .unreadable(let s): return "The gateway identity key could not be loaded: \(s)" }
         }
+    }
+
+    /// Loads the existing key, if there is one. Creates nothing (used while the Connector gateway is retired, so
+    /// an upgrade keeps the old identity without adding a new key to the Keychain).
+    public static func loadExisting(store: SecretStore) throws -> GatewayIdentity? {
+        #if canImport(CryptoKit) && os(macOS)
+        guard try store.read(enclaveKeyName) != nil || store.read(softwareKeyName) != nil else { return nil }
+        #else
+        guard try store.read(softwareKeyName) != nil else { return nil }
+        #endif
+        return try loadOrCreate(store: store, preferSecureEnclave: false)
     }
 
     /// Loads the existing key or creates one. On Apple silicon the key is created in the

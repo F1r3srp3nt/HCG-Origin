@@ -33,21 +33,30 @@ public struct ProductionConfiguration: Codable, Equatable, Sendable {
                                        ecosystemAPIBase: v(k.ecosystemBase))
     }
 
-    /// Human-readable list of what is missing or invalid. Empty means complete.
+    /// What Origin 0.4 (management interface) needs for production: its HCG Connect client and HCG's existing
+    /// Ecosystem API (`/me`, `/check`). Empty means complete.
     public var problems: [String] {
         var p: [String] = []
         if hcgConnectClientID.isEmpty { p.append("HCG Connect client ID for HCG Origin (not issued — ERP → App Integrations)") }
         if hcgConnectRedirectURI.isEmpty { p.append("HCG Connect redirect URI for HCG Origin (proposed, not registered)") }
         if hcgConnectIssuer.isEmpty { p.append("HCG Connect issuer (from HCG discovery)") }
         else if URL(string: hcgConnectIssuer)?.scheme != "https" { p.append("HCG Connect issuer must be an https URL") }
-        if centralOriginAPIBase.isEmpty { p.append("Central HCG Origin API base URL (endpoints not implemented by main HCG yet)") }
-        else if URL(string: centralOriginAPIBase)?.scheme != "https" { p.append("Central HCG Origin API base must be an https URL") }
-        if ecosystemAPIBase.isEmpty { p.append("HCG Ecosystem API base for permission checks (/check)") }
+        if ecosystemAPIBase.isEmpty { p.append("HCG Ecosystem API base for /me and /check") }
         else if URL(string: ecosystemAPIBase)?.scheme != "https" { p.append("HCG Ecosystem API base must be an https URL") }
         return p
     }
 
     public var isComplete: Bool { problems.isEmpty }
+
+    /// The retired Connector gateway additionally needed the withdrawn `hcg-origin-central/1` API. Legacy mode only.
+    public var gatewayProblems: [String] {
+        var p = problems
+        if centralOriginAPIBase.isEmpty { p.append("Central HCG Origin API base URL (hcg-origin-central/1 is withdrawn; legacy gateway only)") }
+        else if URL(string: centralOriginAPIBase)?.scheme != "https" { p.append("Central HCG Origin API base must be an https URL") }
+        return p
+    }
+
+    public var isGatewayComplete: Bool { gatewayProblems.isEmpty }
 }
 
 public enum CentralError: Error, CustomStringConvertible, Equatable {

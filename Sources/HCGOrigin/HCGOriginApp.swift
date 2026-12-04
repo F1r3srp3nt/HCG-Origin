@@ -22,11 +22,11 @@ struct HCGOriginApp: App {
         .defaultSize(width: 1240, height: 820)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            CommandMenu("Gateway") {
-                Button("Start Pairing…") { model.section = .requests; model.startPairing() }
+            CommandMenu("Devices") {
+                Button("Add Device…") { model.showAddDevice = true }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
-                    .disabled(model.snapshot?.pairing != .available)
-                Button("Synchronise with Central Service") { model.syncNow() }
+                    .disabled(model.snapshot?.server.connection == nil)
+                Button("Refresh from HCG Server") { model.serverSync() }
                     .keyboardShortcut("r", modifiers: [.command])
             }
         }
@@ -43,6 +43,9 @@ struct HCGOriginApp: App {
 
     private var menuSymbol: String {
         guard let s = model.snapshot else { return "circle.dashed" }
+        if s.connectorGateway == .retired {
+            return s.server.isReachable ? (s.server.pendingCount > 0 ? "bell.badge" : "server.rack") : "exclamationmark.triangle"
+        }
         if case .listening = s.listener { return s.connectedCount > 0 ? "dot.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right" }
         return "exclamationmark.triangle"
     }
@@ -72,9 +75,9 @@ struct MenuBarContent: View {
 
     var body: some View {
         if let s = model.snapshot {
-            Text("HCG Origin — gateway running in the background")
+            Text("HCG Origin — running in the background")
             Text(listenerLine(s))
-            Text("\(s.connectedCount) connected · \(s.enrolledCount) enrolled · \(s.openRequestCount) pending")
+            Text("HCG Server: \(ServerText.reachability(s.server.reachability).0) · \(s.server.pendingCount) pending · \(s.server.enrolledComputers.filter { !$0.isRevoked }.count) computer(s) · \(s.server.installations.filter { $0.state != "revoked" }.count) app(s)")
             if s.isDevelopment { Text("Using the LOCAL DEVELOPMENT SERVICE (not HCG)") }
             Divider()
         }
@@ -92,6 +95,7 @@ struct MenuBarContent: View {
         case .listening(let a, _): return "Listening on \(a)"
         case .stopped: return "Listener stopped"
         case .failed(let e): return "Listener failed: \(e)"
+        case .retired: return "Connector gateway retired — nothing listens"
         }
     }
 }

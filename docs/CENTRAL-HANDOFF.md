@@ -1,15 +1,156 @@
-# HCG Origin × main HCG (HCG Connect + ERP) — integration handoff, contract revision 3
+# HCG Origin × main HCG (HCG Connect + ERP) — integration handoff, contract revision 4
 
-**From:** HCG Origin (`F1r3srp3nt/HCG-Origin`, branch `claude/wonderful-galileo-ovhpbi`), 21 Nov 2026.
-**For:** the main HCG / Lovable project (`F1r3srp3nt/hakmicapitalgroup`).
-**Supersedes:** revision 2 (21 Nov, same day) and revision 1 (18 Nov). **What changed in revision 3:** §13.
-No secrets, tokens, client IDs or credentials are in this document or in Origin's build.
-When sent on its own, this file travels with `hcg-origin-contract-3.json` (the machine-readable contract) and
-Origin's `docs/PROTOCOL.md` is available in the Origin repository.
+**From:** HCG Origin (`F1r3srp3nt/HCG-Origin`, branch `claude/wonderful-galileo-ovhpbi`), 4 Dec 2026.
+**For:** the main HCG project (`F1r3srp3nt/hakmicapitalgroup`). Its mirror there is
+`docs/hcg-origin/registration-proposal.md` on branch `claude/hcg-origin-registration` (draft PR
+F1r3srp3nt/hakmicapitalgroup#1).
+**Supersedes:** revision 3 (21 Nov). Revision 3 is kept below for reference. Its central API (§4–§7), acceptance
+tests C1–C10 and decisions D-O3, D-O5 and D-O6 are **WITHDRAWN**.
+This document contains no secrets, tokens, client IDs, organisation IDs or credentials, and none is in Origin's build. Nothing here is
+registered, granted or activated. Every item is a request for the Owner to review.
 
-Labels (as in `docs/hcg-server/device-link-handoff.md`): **SOURCE-VERIFIED** (read in main-site source/docs) ·
-**IMPLEMENTED-DEV** (works against Origin's local development service only) · **PROPOSED** (not issued, not
-implemented centrally) · **BLOCKED** (needs a decision below) · **RECOMMENDED** (Origin's suggested choice).
+Labels: **SOURCE-VERIFIED** (read in main-site or HCG Server source/docs) · **IMPLEMENTED** (in Origin or HCG
+Server, verified against local development stand-ins only) · **PROPOSED** · **BLOCKED** (needs a decision) ·
+**WITHDRAWN**.
+
+## R4. Revision 4 — Origin is HCG Server's management interface
+
+### R4.1 What changed
+
+| Before (revision 3) | Revision 4 |
+|---|---|
+| Origin ran its own Connector gateway (`hcg-origin/2`) | **WITHDRAWN.** HCG Server (computer pairing + Device Link `hcg.devicelink/1`) handles enrollment and communication. Origin 0.4 opens no listener and creates no gateway key. Existing records, the existing key and existing settings are kept read-only |
+| Central API `hcg-origin-central/1` (gateways, enrollments, device status, events) | **WITHDRAWN.** Nothing to build. Main HCG keeps no Origin device table: devices belong to HCG Server |
+| Ten `origin.*` feature keys | **Four** (R4.3) |
+| Origin sent the zero UUID to `/check` for everyone | Origin takes `org_id` from `GET /me` (R4.5) |
+| Production needed five Info.plist values | **Four**: client ID, redirect URI, issuer, Ecosystem API base. `HCGCentralOriginAPIBase` is no longer needed |
+
+Split (agreed in the reconciliation brief): **Origin** is the owner-facing management interface. **HCG Server /
+Device Link** handles enrollment and communication. The **Connector** (`hcg-agent`, app `linkclient`) handles
+device-side enrollment. **HCG Connect + ERP** handle identity, admission, permissions and revocation. Details:
+Origin's `docs/RECONCILIATION.md`.
+
+### R4.2 Registry: `hcg.server` (HCG Server / Device Link) — PROPOSED, extends D-S2
+
+`docs/hcg-server/registry-review.sql` Part A on main (`7c8551d`, not applied) catalogues five `devicelink.*`
+features. HCG Server's code checks **seven** permissions (SOURCE-VERIFIED, `internal/hcgconnect/config.go` on HCG
+Server `main`). Two are missing from Part A:
+
+| HCG Server permission | Product | Feature key | Proposed state |
+|---|---|---|---|
+| `link.register` | `hcg.server` | `devicelink.register` | disabled (in Part A) |
+| `link.devices.read` | `hcg.server` | `devicelink.devices.read` | disabled (in Part A) |
+| `link.report.send` | `hcg.server` | `devicelink.report.send` | disabled (in Part A) |
+| `link.report.receive` | `hcg.server` | `devicelink.report.receive` | disabled (in Part A) |
+| `link.actions.request` | `hcg.server` | `devicelink.actions.request` | **disabled permanently** until an action registry is approved separately (in Part A) |
+| `link.services.open` | `hcg.server` | `devicelink.services.open` | **disabled — missing from Part A, add** |
+| `link.diagnostics.read` | `hcg.server` | `devicelink.diagnostics.read` | **disabled — missing from Part A, add** |
+
+The exact SQL addition is in the main-site mirror (`docs/hcg-origin/registry-review.sql`, Part A2). It inserts with
+`enabled = false` and `implementation_status = 'planned'`, so nothing becomes usable.
+
+### R4.3 Registry: `hcg.origin` — PROPOSED (D-O1, reduced)
+
+`access_class = operational`, not licensable. Only an explicit, revocable per-member ERP grant allows. Membership,
+a licence or the Founder role alone never does for disabled features.
+
+| Feature key | Governs (in Origin) | Proposed state | Replaces (revision 3) |
+|---|---|---|---|
+| `origin.app.access` | Connect Origin to HCG Server, view state, check a computer, save an agent package | enabled | `origin.app.access`, `origin.server.connect`, `origin.devices.read`, `origin.gateway.diagnostics` |
+| `origin.devices.manage` | Create HCG Server invitations; approve, reject and revoke computers and Device Link pairings | enabled | `origin.devices.enroll`, `origin.requests.review`, `origin.gateway.manage` |
+| `origin.audit.read` | Activity and audit views | enabled | `origin.audit.read` |
+| `origin.actions.approve` | Remote action approval. **Execution-related** | **disabled** | same |
+| — | — | — | `origin.settings.admin` dropped (local app settings only) |
+
+These keys decide what a **person may do in Origin**. What a **device or app may do** stays with `devicelink.*` on
+`hcg.server` (R4.2), which HCG Server checks itself. Origin cannot widen a Device Link grant. A computer grant
+can never exceed what the device requested, and the default is read-only (`health.read`, `files.read`).
+
+### R4.4 HCG Connect clients — BLOCKED (D-O2, D-S1)
+
+No client is issued for HCG Origin or for HCG Server, and none is invented here. Registration path
+(SOURCE-VERIFIED, `docs/hcg-connect/shared-product-access-handoff.md`): ERP → App Integrations → *product* →
+Dedicated app login registration. Public client, PKCE S256, no secret, `configured_untested` until R4.8 passes.
+
+- **HCG Origin:** the values in §3 below (bundle IDs and callbacks) are unchanged and still awaiting approval.
+  Send back only: `HCGConnectClientID`, `HCGConnectRedirectURI` (exact), `HCGConnectIssuer` (from discovery) and
+  `HCGEcosystemAPIBase`.
+- **HCG Server and its apps:** D-S1 in `docs/hcg-server/device-link-handoff.md` is unchanged.
+
+Until Origin's client exists, Origin attributes owner actions to "the local owner of this Mac (HCG Server owner
+credential; not an HCG account)". This is the same authority HCG Server's own console and `hcg-agent` CLI use.
+Once the client is configured, signing in becomes mandatory for every action except access reduction.
+
+### R4.5 Organisation for `/check` — IMPLEMENTED in Origin; one HCG Server item
+
+Following the shared product access contract (SOURCE-VERIFIED, main `313a569`), Origin reads `GET /me` and sends:
+
+- the caller's only organisation, if there is exactly one;
+- otherwise the zero UUID, but **only** when `product_policy` is `active` with `policy_key =
+  founder_owner_all_products`;
+- otherwise nothing: it refuses locally with `no_organisation` or `organisation_required`.
+
+It caches `/me` for `revalidate_after_seconds` (at most 300 s). Origin never invents or stores an organisation.
+Access-reducing actions are not blocked by an undecidable organisation.
+
+- **D-O4 (revised):** decide how Origin chooses when a person belongs to several organisations. Proposed: an
+  organisation picker filled from `/me`, with HCG checking membership on every `/check`.
+- **H-1 (HCG Server, not main site):** HCG Server's `Authority.Check` sends `org_id: null` when its boundary is
+  personal (SOURCE-VERIFIED, `internal/hcgconnect/erp.go`). The shared contract requires a UUID (a real
+  organisation, or the zero UUID only under the Founder policy), so `null` is outside the contract. HCG Server
+  fails closed on any non-200 answer (`hcg_unavailable`). It should follow the same `/me` rule. Raised in
+  HCG Server's handoff; not changed here.
+
+### R4.6 Audit — O-A1 (PROPOSED decision, nothing to build yet)
+
+No central endpoint accepts device or Origin audit events (SOURCE-VERIFIED: no such route on main). HCG Server's
+own records (pairings, installations, approvals, revocations) are authoritative. Origin records
+`gateway.server.computer_approved`, `computer_rejected`, `computer_revoked` and the Device Link
+`pairing_*` / `installation_revoked` events in its activity log and a local outbox. They include who acted and,
+when signed in, the HCG account ID.
+
+**O-A1:** choose one: (a) an ecosystem audit ingest route that accepts signed events from HCG Server (not from
+Origin, because the server is the authority); or (b) ERP reads HCG Server's records through Device Link
+reporting. **Recommended: (b)**, after D-S2/D-S3, because it adds no second source of truth.
+
+### R4.7 Founder and execution
+
+The Founder policy covers registered, **enabled** features only. `eco_check_access` checks `enabled` first, so
+`origin.actions.approve` and `devicelink.actions.request` are refused for the Founder as well (SOURCE-VERIFIED;
+the shared contract shows `product_unavailable` for a planned product even under the Founder policy). In
+addition, Origin's `ExecutionPolicy.enabledInThisBuild = false` refuses execution without asking central, and no
+grant Origin can send contains execution. Part B (D-S3) proposes a hard deny for `devicelink.actions.request`.
+**Recommended: approve it.** A licence or product entitlement must never authorise execution.
+
+### R4.8 Acceptance tests (central side) — NOT RUN
+
+| # | Test | Expected |
+|---|---|---|
+| C11 | `/check` for each `origin.*` key, with and without a grant, using the caller's real `org_id` | granted → `allowed:true`; not granted → `user_not_permitted`; `origin.actions.approve` → refused, also for the Founder |
+| C12 | Grant withdrawn in ERP while Origin runs | next owner action in Origin refused within ≤ 60 s |
+| C13 | Access token expires | Origin renews with the refresh token; a refused renewal means signing in again |
+| C14 | Ordinary member sends the zero UUID | refused (`not_org_member` or 400); Origin never does this |
+| C15 | Founder with active policy, no organisation | zero UUID accepted for enabled `origin.*` keys only |
+| C16 | `devicelink.services.open` / `devicelink.diagnostics.read` after A2 | `feature_unavailable` (disabled) until separately enabled |
+
+### R4.9 Decisions
+
+| # | Decision | Recommended |
+|---|---|---|
+| D-O1 | Register `hcg.origin` with the four keys in R4.3 (`planned`) | Approve |
+| D-O2 | Issue Origin's production and development public PKCE clients (§3) | Approve when Origin is ready to be tested against HCG Connect |
+| D-O4 | Organisation selection for several organisations (R4.5) | Picker from `/me` |
+| D-O7 | Withdraw `hcg-origin-central/1` and the Connector gateway | Approve (already done in Origin 0.4) |
+| O-A1 | Audit source (R4.6) | (b) HCG Server's records via Device Link reporting |
+| D-S1…D-S4 | HCG Server handoff decisions (unchanged) | As in `docs/hcg-server/device-link-handoff.md`; D-S2 now covers seven keys (R4.2) |
+
+---
+
+# Revision 3 (21 Nov 2026) — kept for reference
+
+Sections §4–§7 (central API, ERP enrollment decision, ownership, revocation), §10 C1–C10, D-O3, D-O5 and D-O6
+are **WITHDRAWN** by revision 4. In §3 the `HCGCentralOriginAPIBase` value is no longer needed. In §13.1 the feature table
+is replaced by R4.3.
 
 ## 0. Contract versions (identical in docs/PROTOCOL.md)
 

@@ -12,7 +12,7 @@ struct RootView: View {
             VStack(spacing: 0) {
                 if model.snapshot?.isDevelopment == true { DevelopmentBanner() }
                 if let notice = model.notice { NoticeStrip(text: notice) { model.notice = nil } }
-                if let err = model.snapshot?.startupError { NoticeStrip(text: "Gateway unavailable: \(err)", dismiss: nil) }
+                if let err = model.snapshot?.startupError { NoticeStrip(text: "Origin could not start: \(err)", dismiss: nil) }
                 Group {
                     if let s = model.snapshot {
                         switch model.section {
@@ -25,7 +25,7 @@ struct RootView: View {
                     } else {
                         VStack(spacing: 12) {
                             ProgressView().controlSize(.small)
-                            Text("Starting the gateway…").foregroundStyle(HCG.textDim)
+                            Text("Starting HCG Origin…").foregroundStyle(HCG.textDim)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -39,6 +39,9 @@ struct RootView: View {
         .tint(HCG.cyan)
         .sheet(isPresented: $model.showPairing) {
             PairingSheet().environmentObject(model)
+        }
+        .sheet(isPresented: $model.showAddDevice) {
+            AddDeviceSheet().environmentObject(model)
         }
     }
 }
@@ -68,7 +71,7 @@ struct Sidebar: View {
                 Text("ORIGIN")
                     .font(.system(size: 13, weight: .semibold)).tracking(5)
                     .foregroundStyle(HCG.silver)
-                Text("Device gateway")
+                Text("Device management")
                     .font(.caption).foregroundStyle(HCG.textFaint)
             }
             .padding(.horizontal, 18).padding(.top, 34).padding(.bottom, 22)
@@ -95,8 +98,13 @@ struct Sidebar: View {
     func badge(for section: AppSection) -> Int? {
         guard let s = model.snapshot else { return nil }
         switch section {
-        case .requests: return s.openRequestCount > 0 ? s.openRequestCount : nil
-        case .devices: return s.connectedCount > 0 ? s.connectedCount : nil
+        case .requests:
+            let n = s.server.pendingCount + (s.connectorGateway == .legacyEnabled ? s.openRequestCount : 0)
+            return n > 0 ? n : nil
+        case .devices:
+            let n = s.server.enrolledComputers.filter { !$0.isRevoked }.count + s.server.installations.filter { $0.state == "online" }.count
+                + (s.connectorGateway == .legacyEnabled ? s.connectedCount : 0)
+            return n > 0 ? n : nil
         default: return nil
         }
     }
@@ -156,13 +164,16 @@ struct SidebarStatus: View {
     }
 
     var listenerTone: Tone {
-        switch s.listener { case .listening: return .ok; case .stopped: return .neutral; case .failed: return .err }
+        if s.connectorGateway == .retired { return ServerText.reachability(s.server.reachability).1 }
+        switch s.listener { case .listening: return .ok; case .stopped, .retired: return .neutral; case .failed: return .err }
     }
     var listenerText: String {
+        if s.connectorGateway == .retired { return "HCG Server: " + ServerText.reachability(s.server.reachability).0 }
         switch s.listener {
-        case .listening(let a, let lan): return "Gateway \(lan ? "on local network" : "on this Mac") · \(a)"
-        case .stopped: return "Gateway stopped"
-        case .failed: return "Gateway listener failed"
+        case .listening(let a, let lan): return "Legacy gateway \(lan ? "on local network" : "on this Mac") · \(a)"
+        case .stopped: return "Legacy gateway stopped"
+        case .failed: return "Legacy gateway listener failed"
+        case .retired: return "Connector gateway retired"
         }
     }
     var centralTone: Tone { CentralText.tone(s.central.reachability) }

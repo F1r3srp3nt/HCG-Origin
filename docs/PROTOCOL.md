@@ -1,3 +1,8 @@
+> **RETIRED in Origin 0.4.0 (contract revision `hcg-origin-contract/4`).** Origin no longer listens for Connector
+> requests. Enrollment and communication go through HCG Server (computer pairing, Device Link `hcg.devicelink/1`).
+> This document describes the retired gateway. It is kept because Origin still shows that gateway's records,
+> read-only. Do not build new clients against it. See [RECONCILIATION.md](RECONCILIATION.md).
+
 # HCG Origin Connector protocol — `hcg-origin/2`
 
 Part of **contract revision `hcg-origin-contract/3`**. The same revision is used by

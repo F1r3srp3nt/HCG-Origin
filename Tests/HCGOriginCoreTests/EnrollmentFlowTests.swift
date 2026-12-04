@@ -23,7 +23,8 @@ final class Harness {
     let secrets = MemorySecretStore()
 
     init(mode: CentralMode = .development, production: ProductionConfiguration = ProductionConfiguration(),
-         transport: ConnectorTransportFactory = .cleartextLoopback) throws {
+         transport: ConnectorTransportFactory = .cleartextLoopback,
+         connectorGateway: ConnectorGatewayMode = .legacyEnabled) throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("hcg-origin-tests-\(UUID().uuidString)")
         dev = DevCentralService(port: 0)
         try dev.start()
@@ -35,7 +36,7 @@ final class Harness {
         try JSONFileStore(directory: dir).save(settings, to: "settings.json")
         let c = clock
         engine = GatewayEngine(dataDirectory: dir, secrets: secrets, production: production, hostName: "Test Mac",
-                               preferSecureEnclave: false, transport: transport, clock: { c.now() })
+                               preferSecureEnclave: false, transport: transport, connectorGateway: connectorGateway, clock: { c.now() })
     }
 
     func start(signIn: Bool = true) async throws {
@@ -133,7 +134,7 @@ final class EnrollmentFlowTests: XCTestCase {
         // Restart: enrollment persists, still connected on next contact.
         await h.engine.shutdown()
         let restarted = GatewayEngine(dataDirectory: h.dir, secrets: h.secrets, production: ProductionConfiguration(),
-                                      hostName: "Test Mac", preferSecureEnclave: false)
+                                      hostName: "Test Mac", preferSecureEnclave: false, connectorGateway: .legacyEnabled)
         await restarted.start(runLoop: false)
         let afterRestart = await restarted.snapshot()
         XCTAssertEqual(afterRestart.devices.count, 1)
@@ -454,7 +455,7 @@ final class EnrollmentFlowTests: XCTestCase {
         defer { Task { await h.tearDown() } }
         try await h.start()
         let second = GatewayEngine(dataDirectory: h.dir, secrets: MemorySecretStore(), production: ProductionConfiguration(),
-                                   hostName: "Second copy", preferSecureEnclave: false)
+                                   hostName: "Second copy", preferSecureEnclave: false, connectorGateway: .legacyEnabled)
         await second.start(runLoop: false)
         let snap = await second.snapshot()
         XCTAssertTrue(snap.startupError?.contains("Another HCG Origin is already running") == true, snap.startupError ?? "nil")
@@ -477,7 +478,7 @@ final class EnrollmentFlowTests: XCTestCase {
         settings.developmentServiceURL = h.dev.baseURL.absoluteString
         try JSONFileStore(directory: h.dir).save(settings, to: "settings.json")
         let engine = GatewayEngine(dataDirectory: h.dir, secrets: MemorySecretStore(), production: ProductionConfiguration(),
-                                   hostName: "Test Mac", preferSecureEnclave: false, clock: { h.clock.now() })
+                                   hostName: "Test Mac", preferSecureEnclave: false, connectorGateway: .legacyEnabled, clock: { h.clock.now() })
         await engine.start(runLoop: false)
         var snap = await engine.snapshot()
         let failure = try XCTUnwrap(snap.listenerFailure)

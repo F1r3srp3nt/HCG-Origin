@@ -1,29 +1,41 @@
 # HCG Origin — status
 
-Version **0.3.0** · contract revision `hcg-origin-contract/3` (Connector protocol `hcg-origin/2` unchanged,
-central API `hcg-origin-central/1` PROPOSED, Origin feature keys PROPOSED) · 21 Nov 2026.
+Version **0.4.0**, 4 Dec 2026. Contract revision `hcg-origin-contract/4`:
+- Connector protocol `hcg-origin/2`: **retired**.
+- Central API `hcg-origin-central/1`: **withdrawn**.
+- Device Link `hcg.devicelink/1`: owned by HCG Server.
+- Four Origin feature keys: PROPOSED.
 
-## What 0.3.0 adds
+## What 0.4.0 changes
+
+Origin is now the **owner-facing management interface for HCG Server**. It is no longer a second pairing system.
+See [RECONCILIATION.md](RECONCILIATION.md).
 
 | Area | State | Details |
 |---|---|---|
-| “Gateway listener failed” | **Fixed in code; cause on your Mac not observed** (no Mac attached) | Single-instance lock, port owner named, `.waiting` tolerated, automatic retry, *Use a Free Port*, self-test over pinned TLS, diagnostics panel, read-only `scripts/diagnose-gateway.sh`. [GATEWAY-LISTENER.md](GATEWAY-LISTENER.md) |
-| Central feature registration (`hcg.origin`) | **PROPOSED, not applied** | 10 operational feature keys, `origin.actions.approve` disabled; reviewable SQL + proposal in the main-site repo, draft PR F1r3srp3nt/hakmicapitalgroup#1. [CENTRAL-HANDOFF.md §13](CENTRAL-HANDOFF.md) |
-| Central permission enforcement | IMPLEMENTED-DEV | Every sensitive action calls `/check` for its feature; only `allowed:true` allows; fail closed; execution blocked in the build regardless of central answers |
-| HCG Connect production | **Not exercised** — no Origin client exists centrally | Session renewal with refresh tokens, Keychain-only storage, sign-out; production values all empty in this build (5 keys) |
-| HCG Server Device Link | **IMPLEMENTED; verified against a real agent with mock identities** | Connect (loopback owner API), invitations, review with fingerprint confirmation, attributed approval, rejection, inventory, revocation, reachability, audit. [Linux record](verification/linux-hcg-server-integration/) |
+| Own Connector gateway | **Retired** | No listener and no new gateway key. Old records, the old key and old settings are kept read-only. The old gateway can be re-enabled only in automation builds and tests |
+| Add Device | IMPLEMENTED | One sheet for two cases. *Another computer*: HCG Server invitation, agent packages for each platform with support level, SHA-256-verified download and the join command. *An HCG app*: Device Link status |
+| Computers (HCG Server pairing) | IMPLEMENTED | Review with fingerprint confirmation. The grant cannot exceed the request and defaults to read-only. Approve, reject, check and revoke |
+| Device Link apps | IMPLEMENTED (from 0.3) | Local-development pairings are labelled "not an HCG account". Action requests are refused |
+| Owner authority | IMPLEMENTED | Signed in: central `/check` (fail closed). Not signed in: the local owner using HCG Server's owner credential, labelled as such. Sign-in becomes mandatory once Origin's client is configured |
+| `/check` organisation | IMPLEMENTED (dev) | `org_id` comes from `GET /me`. The zero UUID is sent only under an active Founder policy |
+| Production prerequisites | 4 values, none issued | HCG Connect client ID, redirect URI, issuer and Ecosystem API base. The account comes from `/me` |
+| Audit | Local | Activity log and a local outbox. No central endpoint exists (O-A1) |
+| Execution | Disabled | No grant contains it. `origin.actions.approve` is never requested |
 
 ## Evidence, by environment (kept separate)
 
 | Environment | What ran | Result |
 |---|---|---|
-| Linux container | `swift test` — 45 tests incl. listener conflict/recovery/self-test, permissions, session renewal, and the 13-step flow against a **real HCG Server agent** (mock identities) | PASS — [record](verification/linux-hcg-server-integration/) |
-| **CI: GitHub `macos-latest`** (macOS 26.7.2, Apple M1 virtual) | `scripts/verify-on-mac.sh` incl. a port-conflict step against the real app | **0.3.0: PASS** — run [44943555051](https://github.com/F1r3srp3nt/HCG-Origin/actions/runs/44943555051), commit `33490f0ed4bf`: 50 tests, port conflict named and recovered, self-test OK, full scenario, preservation; [evidence](verification/ci-macos-26.7.2-apple-m1-virtual-v0.3.0/) |
-| CI with HCG Server | — | **NOT RUN**: CI cannot check out the HCG Server repository; `--hcg-server` is for your Mac |
-| **Your MacBook Pro M4 Max, macOS 27.0.1** | `diagnose-gateway.sh`, then `verify-on-mac.sh --expect-macos 27.0.1 --expect-chip "M4 Max" [--hcg-server …]` | **NOT RUN** — no Mac attached to this session |
+| Linux container | `swift test`: 52 tests. They include the retired gateway (no listener, legacy data preserved byte-for-byte, no new key), organisation choice, and **a real second-computer enrollment through HCG Server** (two real `hcg-agent` processes at HCG Server `6a77e1c`, the real Device Link test device, the real package download) | **PASS**, 52/52, 0 skipped. Both agents ran on one host over loopback, with local-development identities |
+| CI: GitHub `macos-latest` | `scripts/verify-on-mac.sh` (0.4: no listener even with the legacy flag, upgrade keeps data) | see the Origin PR for the run on the 0.4 commit |
+| CI with HCG Server | — | **NOT RUN.** CI cannot check out the private HCG Server repository |
+| Your MacBook Pro M4 Max, macOS 27.0.1 | `diagnose-gateway.sh`, then `verify-on-mac.sh --hcg-server <src>` | **NOT RUN.** No Mac was attached to this session |
 
-Every enrollment and permission decision in these runs came from the **local development service or HCG Server's
-mock identities, not HCG**. Production HCG verification has not been exercised by anyone.
+Every identity and permission decision in these runs came from **local development stand-ins, not HCG**.
+
+0.3.0 evidence (macOS CI run 44943555051, 50 tests) is still valid for the legacy gateway; see
+[verification/](verification/).
 
 ## Encrypted transport (0.2.0)
 
@@ -53,19 +65,21 @@ PKCE code present but unavailable · labelled development service and test clien
 
 ## Blockers and remaining work
 
-1. **Your Mac** — run `scripts/diagnose-gateway.sh` with the copy that shows the failure (identifies the actual
-   cause), then install 0.3.0 and run the verification. The “production configuration is present” you saw does not
-   match any build from this repository (all production values are empty); the diagnosis prints what your copy has.
-2. **Central registration (Owner)** — apply or adapt `hcg.origin` + the ten features (main-site draft PR); grant
-   yourself the features to test; issue the development HCG Connect client (D-O2). Origin has invented none of these.
-3. **HCG Connect acceptance** (C2, C11–C13) — needs the development client; until then sign-in, renewal and `/check`
-   are verified only against the development service.
-4. **`/check` without an organisation** (D-O4) — personal accounts have no `org_id`; central must decide.
-5. **Central API `hcg-origin-central/1`** (D-O5) and ERP workflow — unchanged from revision 2.
-6. **Origin as a Device Link installation** of HCG Server — needs HCG Server to allow `hcg.origin` and the Origin
-   client; today Origin manages the agent on the same Mac through its owner API.
-7. **HCG Connector app** — not found; PROTOCOL.md §9 is its checklist.
-8. **Distribution** — Developer ID signing and notarization not set up.
-9. **Repository visibility** — still public; the request was private (GitHub → Settings).
-10. Command execution and remote actions stay disabled (`origin.actions.approve` disabled centrally and in the build;
-    HCG Server's action registry empty).
+1. **Your Mac.** No Mac was attached, so the port owner and the duplicate gateway were not observed directly.
+   Run `scripts/diagnose-gateway.sh` (read-only), then `scripts/verify-on-mac.sh --hcg-server <HCG Server checkout>`.
+2. **A physically separate second device.** Enrollment was verified with two agents on one host. A second machine
+   needs `hcg-agent network lan` on the host (owner decision; the default is loopback only).
+3. **HCG Server branches.** `e2775d6` (packages, read-only defaults) and `6a77e1c` (Add Device / Origin role,
+   draft PR F1r3srp3nt/HCG-Server#11) are not on `main`. HCG Server CI has no runners.
+4. **Central registration (Owner).** `hcg.server` with seven `devicelink.*` keys and `hcg.origin` with four keys
+   are not registered. See the draft PR F1r3srp3nt/hakmicapitalgroup#1 and [CENTRAL-HANDOFF.md R4](CENTRAL-HANDOFF.md).
+5. **HCG Connect clients.** None issued for Origin (D-O2) or HCG Server's apps (D-S1). Until then Origin acts as
+   the local owner, and sign-in, `/me` and `/check` are verified only against the development service.
+6. **Organisation choice** for people in several organisations (D-O4). **HCG Server H-1:** it sends `org_id: null`
+   for personal boundaries.
+7. **Central audit** (O-A1). No endpoint exists, so events stay on the Mac and in HCG Server.
+8. **Agent Runtime `docs/CONNECTIVITY.md`** exists only on branch `claude/brave-rubin-7vwtg1`.
+9. **HCG Server web UI** has no Device Link requests list. Approve apps in Origin, the Mac app or `hcg-agent link approve`.
+10. **Distribution.** Developer ID signing and notarisation are not set up. **Repository visibility:** still public.
+11. Command execution and remote actions stay disabled everywhere until separately authorised.
+

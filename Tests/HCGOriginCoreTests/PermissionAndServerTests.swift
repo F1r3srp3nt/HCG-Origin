@@ -22,7 +22,7 @@ final class PermissionTests: XCTestCase {
         defer { Task { await h.tearDown() } }
         try await h.start()
         _ = try await h.engine.startPairing()               // granted by default in development
-        try h.dev.setGrant(email: "owner@dev.local", featureKey: "origin.devices.enroll", granted: false)
+        try h.dev.setGrant(email: "owner@dev.local", featureKey: "origin.devices.manage", granted: false)
         h.clock.advance(61)                                   // past the 60 s allow cache
         do {
             _ = try await h.engine.startPairing()
@@ -33,7 +33,7 @@ final class PermissionTests: XCTestCase {
             XCTAssertEqual(d.source, "central")
         }
         let snap = await h.snapshot()
-        XCTAssertEqual(snap.permissions[.devicesEnroll]?.allowed, false)
+        XCTAssertEqual(snap.permissions[.devicesManage]?.allowed, false)
         XCTAssertTrue(snap.activity.contains { $0.title == "Action refused by central permissions" })
     }
 
@@ -58,14 +58,14 @@ final class PermissionTests: XCTestCase {
             _ = try await h.engine.startPairing()
             XCTFail("pairing must fail closed during an outage")
         } catch {}
-        let reduction = try await h.engine.requireForReduction(.gatewayManage)
+        let reduction = try await h.engine.requireForReduction(.devicesManage)
         XCTAssertFalse(reduction.allowed)
         XCTAssertEqual(reduction.reason, "central_unavailable", "an outage must not prevent revoking or rejecting")
         h.dev.setOutage(false)
-        try h.dev.setGrant(email: "owner@dev.local", featureKey: "origin.gateway.manage", granted: false)
+        try h.dev.setGrant(email: "owner@dev.local", featureKey: "origin.devices.manage", granted: false)
         h.clock.advance(11)
         do {
-            _ = try await h.engine.requireForReduction(.gatewayManage)
+            _ = try await h.engine.requireForReduction(.devicesManage)
             XCTFail("an explicit central refusal applies to access reduction too")
         } catch {}
     }
@@ -74,16 +74,16 @@ final class PermissionTests: XCTestCase {
         let h = try Harness()
         defer { Task { await h.tearDown() } }
         try await h.start(signIn: false)
-        let d = await h.engine.checkPermission(.devicesEnroll)
+        let d = await h.engine.checkPermission(.devicesManage)
         XCTAssertEqual(d.reason, "not_signed_in")
         let who = await h.engine.attribution()
-        XCTAssertTrue(who.contains("not signed in"))
+        XCTAssertTrue(who.contains("not an HCG account"))
     }
 }
 
 // MARK: - Against a REAL HCG Server agent
 
-/// Requires two binaries from HCG Server (branch claude/devicelink-testdevice):
+/// Requires two binaries from HCG Server main:
 ///   HCG_SERVER_FIXTURE_BIN      → go build ./cmd/hcg-devicelink-fixture   (real agent + hcgmock identities)
 ///   HCG_DEVICELINK_TESTDEVICE_BIN → go build ./cmd/hcg-devicelink-testdevice (test installation)
 /// Skipped when they are not set (e.g. CI without access to the private HCG Server repository).
@@ -157,7 +157,7 @@ final class HCGServerIntegrationTests: XCTestCase {
     // swiftlint:disable:next function_body_length
     func testOwnerReviewApproveInventoryRevokeAgainstRealHCGServer() async throws {
         let (fx, fixtureFile) = try startFixture()
-        let h = try Harness()
+        let h = try Harness(connectorGateway: .retired)
         defer { Task { await h.tearDown() } }
         try await h.start()
 
@@ -199,16 +199,16 @@ final class HCGServerIntegrationTests: XCTestCase {
         note("4 approval with a wrong fingerprint refused; device still pending")
 
         // 5. Approval needs the central permission — revoke the grant and it is refused.
-        try h.dev.setGrant(email: "owner@dev.local", featureKey: "origin.requests.review", granted: false)
+        try h.dev.setGrant(email: "owner@dev.local", featureKey: "origin.devices.manage", granted: false)
         h.clock.advance(61)
         do {
             try await h.engine.approveServerPairing(requestId: requestId, confirmedFingerprint: keyFP)
-            XCTFail("approval without origin.requests.review must be refused")
+            XCTFail("approval without origin.devices.manage must be refused")
         } catch let e as PermissionError { _ = e }
         XCTAssertEqual(phone.send("status")["status"] as? String, "pending")
-        try h.dev.setGrant(email: "owner@dev.local", featureKey: "origin.requests.review", granted: true)
+        try h.dev.setGrant(email: "owner@dev.local", featureKey: "origin.devices.manage", granted: true)
         h.clock.advance(11)
-        note("5 grant origin.requests.review withdrawn centrally → approval refused; device still pending; grant restored")
+        note("5 grant origin.devices.manage withdrawn centrally → approval refused; device still pending; grant restored")
 
         // 6. Explicit, attributable approval.
         try await h.engine.approveServerPairing(requestId: requestId, confirmedFingerprint: keyFP)
@@ -269,14 +269,14 @@ final class HCGServerIntegrationTests: XCTestCase {
         XCTAssertEqual(snap.server.installations.first { $0.installationId == inst.installationId }?.state, "revoked")
         note("11 owner revoked the installation → device's next heartbeat → device_revoked; inventory shows revoked")
 
-        // 12. Audit: events reach central with the decisions.
-        await h.engine.syncNow()
-        let types = Set(h.dev.receivedEvents().map(\.type))
+        // 12. Audit: every decision is recorded on this Mac (central delivery awaits a central audit endpoint).
+        let outbox = await h.engine.auditOutbox()
+        let types = Set(outbox.map(\.type))
         for t in ["gateway.server.connected", "gateway.server.invitation_created", "gateway.server.pairing_approved",
                   "gateway.server.pairing_rejected", "gateway.server.installation_revoked"] {
             XCTAssertTrue(types.contains(t), "missing audit event \(t)")
         }
-        note("12 audit events received centrally: \(types.filter { $0.hasPrefix("gateway.server.") }.sorted().joined(separator: ", "))")
+        note("12 audit events recorded on this Mac: \(types.filter { $0.hasPrefix("gateway.server.") }.sorted().joined(separator: ", "))")
 
         // 13. Restart: Origin reconnects with the stored connection and sees the same inventory.
         await h.engine.shutdown()

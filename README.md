@@ -5,37 +5,38 @@
 
 # HCG Origin
 
-**HCG Origin** is the native macOS gateway of the HCG ecosystem. It receives device-connection
-requests from **HCG Connector**, forwards them to central HCG for verification and admission
-through **ERP**, and manages the connections that ERP permits.
+**HCG Origin** is the owner's macOS management interface for **HCG Server**. You use it to add computers and HCG
+apps through HCG Server, review and approve them, see what is enrolled and revoke access. Enrollment and
+communication are HCG Server's job (computer pairing and Device Link). Identity, admission, permissions and
+revocation belong to **HCG Connect + ERP**. Origin adds no pairing system, identity database or role system of its
+own.
 
-> Status: development build `0.2.0` (contract revision `hcg-origin-contract/2`). Connectors reach Origin over
-> **TLS 1.3 with a pinned gateway certificate**; one complete enrollment flow works end to end against a clearly
-> labelled **local development service**. Production enrollment is unavailable
-> until HCG issues Origin's HCG Connect registration and implements the central Origin API
-> (see [docs/CENTRAL-HANDOFF.md](docs/CENTRAL-HANDOFF.md)). Not notarized.
+> Status: development build `0.4.0` (contract revision `hcg-origin-contract/4`). Origin's own Connector gateway
+> (`hcg-origin/2`, 0.1–0.3) is **retired**. Existing records, keys and settings from it are kept read-only. HCG sign-in
+> is unavailable until HCG issues Origin's HCG Connect client. Until then owner actions use HCG Server's owner
+> credential on this Mac and are labelled "not an HCG account". Command execution is disabled. Not notarized.
+> See [docs/RECONCILIATION.md](docs/RECONCILIATION.md).
 
 ## Responsibilities
 
 | Component | Role |
 |---|---|
-| HCG Connector | Device-side connection and enrollment |
-| **HCG Origin** | macOS gateway and connection-management interface |
-| HCG Connect | Identity and sign-in |
-| Main HCG / ERP | Device admission, ownership, permissions, revocation |
-| Nexus | User-facing workspace |
-| Agent Runtime | Separately authorised task execution — **enrollment never grants command execution** |
+| **HCG Origin** | Owner-facing management interface |
+| HCG Server / Device Link | Enrollment and communication (computer pairing, Device Link `hcg.devicelink/1`) |
+| Connector (`hcg-agent`, app `linkclient`) | Device-side enrollment |
+| HCG Connect + ERP | Identity, admission, permissions, revocation |
+| Agent Runtime | Separately authorised task execution. **Enrollment never grants command execution** |
 
-## The first connection flow
+## Adding a device
 
-1. You press **Start Pairing** in Origin.
-2. Origin shows a short-lived (5 min), single-use invitation as a code and QR code.
-3. A Connector client uses it to connect over TLS 1.3 (pinned to the certificate named in the invitation) and send a signed enrollment request.
-4. Origin verifies it locally (signature, invitation proof, freshness, gateway binding), shows it
-   under **Connection Requests**, and forwards it to the central service.
-5. Central verifies the account and the device's own signature; the authorised person approves or rejects in ERP.
-6. Origin shows the result and accepts only the granted capabilities from that device.
-7. Revocation in ERP is picked up on the next sync; Origin then rejects every request from that device.
+1. In Origin, choose **Devices → Add Device…** and pick *Another computer* or *An HCG app*.
+2. *Computer*: Origin creates an HCG Server invitation. It lists the agent package for each platform with its
+   support level (Windows x64 is a preview) and downloads the one you pick, checking its SHA-256. It shows the
+   `hcg-agent join` command to run on that computer.
+3. The computer's request appears under **Connection Requests**. Compare the fingerprint, choose permissions
+   (read-only is the default and nothing can exceed the request) and approve. HCG Server records the decision.
+4. *App*: the app pairs with HCG Server's Device Link. You approve it in Origin.
+5. Revoke from **Devices**. HCG Server enforces the revocation immediately and tells the device.
 
 Possessing an invitation or knowing a device name is never approval.
 
@@ -55,39 +56,47 @@ git clone https://github.com/F1r3srp3nt/HCG-Origin.git && cd HCG-Origin && git c
 open "build/release/HCG Origin.app"
 ```
 
-To run the whole verified scenario on your Mac (quit HCG Origin first; your normal data and Keychain items are
-fingerprinted before and after and must be unchanged):
+First check what is on Origin's old port. This is read-only and stops nothing:
 
 ```bash
-./scripts/verify-on-mac.sh --expect-macos 27.0.1 --expect-chip "M4 Max"
+./scripts/diagnose-gateway.sh
 ```
 
-Step-by-step manual testing with the development service and test client:
+To run the whole verified scenario on your Mac, quit HCG Origin first. Your normal data and Keychain items are
+fingerprinted before and after the run and must be unchanged. `--hcg-server` adds a real second-computer enrollment:
+
+```bash
+./scripts/verify-on-mac.sh --expect-macos 27.0.1 --expect-chip "M4 Max" --hcg-server ../hcg-server
+```
+
+Step-by-step manual testing:
 [docs/SETUP-AND-VERIFY.md](docs/SETUP-AND-VERIFY.md).
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | `hcg-origin/2`: TLS 1.3 pinned transport, identities, signed messages, invitation expiry, replay protection, endpoints |
-| [docs/contract/hcg-origin-contract-2.json](docs/contract/hcg-origin-contract-2.json) | Machine-readable contract revision 2 shared by Connector, Origin and main HCG |
-| [docs/CENTRAL-HANDOFF.md](docs/CENTRAL-HANDOFF.md) | Handoff to the main HCG project (revision 2): login registration, central API, ownership, revocation, audit, decisions D-O1…D-O6 with recommendations |
+| [docs/RECONCILIATION.md](docs/RECONCILIATION.md) | Origin vs HCG Server: the split, inventory of main and branches, the Mac questions, mapping, preservation, evidence |
+| [docs/CENTRAL-HANDOFF.md](docs/CENTRAL-HANDOFF.md) | Handoff to the main HCG project (revision 4): `hcg.server` and `hcg.origin` registration, clients, organisation, audit, decisions |
+| [docs/contract/hcg-origin-contract-4.json](docs/contract/hcg-origin-contract-4.json) | Machine-readable contract revision 4 (Origin's tests fail if code and file drift) |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | `hcg-origin/2` — **retired**; kept for the read-only legacy records |
 | [docs/SETUP-AND-VERIFY.md](docs/SETUP-AND-VERIFY.md) | Build, run, manual and scripted verification |
 | [docs/STATUS.md](docs/STATUS.md) | What is implemented, verified, development-only, and still blocked |
+| [docs/NEXT-STEPS.md](docs/NEXT-STEPS.md) | Ordered next steps: your Mac, central registration, apps, execution (not started) |
 | [docs/EXISTING-WORK.md](docs/EXISTING-WORK.md) | What was reused from HCG Server, Connect, ERP, Nexus, Terminal |
 
 ## Repository layout
 
 ```
 Sources/HCGOrigin/              macOS app (SwiftUI)
-Sources/HCGOriginCore/          gateway engine, persistence, Keychain/Secure Enclave identity, central client
+Sources/HCGOriginCore/          engine, HCG Server owner client, central permissions, persistence, retired gateway (legacy)
 Sources/HCGOriginProtocol/      wire contract: invitations, signed envelopes, replay guard, capabilities, central contract
 Sources/HCGHTTP/                small portable HTTP/1.1 server and client
 Sources/HCGCentralDevKit/       LOCAL DEVELOPMENT SERVICE (stand-in for central HCG/ERP — not HCG)
-Sources/ConnectorTestKit/       DEVELOPMENT TEST CLIENT (not the HCG Connector app)
+Sources/ConnectorTestKit/       DEVELOPMENT TEST CLIENT for the retired gateway (legacy regression only)
 Sources/hcg-central-devservice/ command-line entry for the development service
 Sources/hcg-connector-testclient/ command-line entry for the test client
 Tests/                          protocol unit tests and end-to-end enrollment tests
-scripts/                        build-macos-app.sh, verify-on-mac.sh
+scripts/                        build-macos-app.sh, verify-on-mac.sh, diagnose-gateway.sh (read-only)
 Resources/                      Info.plist template, brand assets
 ```

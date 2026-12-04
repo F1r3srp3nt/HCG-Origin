@@ -168,15 +168,18 @@ public enum GatewayEventType {
         "gateway.server.connected", "gateway.server.disconnected", "gateway.server.unreachable",
         "gateway.server.invitation_created", "gateway.server.pairing_approved", "gateway.server.pairing_rejected",
         "gateway.server.installation_revoked",
+        // Computers (HCG Server agents) enrolled with HCG Server, managed from Origin (contract revision 4)
+        "gateway.server.computer_approved", "gateway.server.computer_rejected", "gateway.server.computer_revoked",
     ]
 }
 
-/// HCG Origin's feature keys in ERP App Access (PROPOSED for product `hcg.origin`, contract revision 3).
+/// HCG Origin's feature keys in ERP App Access (PROPOSED for product `hcg.origin`, contract revision 4).
+/// Revision 4 reduces revision 3's ten keys to four: Origin is the owner's management interface for HCG Server,
+/// whose Device Link permissions (`hcg.server` / `devicelink.*`) govern the devices themselves.
 public enum OriginFeatureKey {
     public static let productId = "hcg.origin"
     public static let all: [String] = [
-        "origin.app.access", "origin.gateway.manage", "origin.devices.enroll", "origin.requests.review", "origin.devices.read",
-        "origin.gateway.diagnostics", "origin.server.connect", "origin.actions.approve", "origin.audit.read", "origin.settings.admin",
+        "origin.app.access", "origin.devices.manage", "origin.audit.read", "origin.actions.approve",
     ]
     /// Registered disabled; execution-related. Never granted at this milestone.
     public static let disabled: [String] = ["origin.actions.approve"]
