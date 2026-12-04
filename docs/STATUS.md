@@ -28,7 +28,7 @@ See [RECONCILIATION.md](RECONCILIATION.md).
 | Environment | What ran | Result |
 |---|---|---|
 | Linux container | `swift test`: 53 tests. They include the retired gateway (no listener, legacy data preserved byte-for-byte, no new key), organisation choice, and **a real second-computer enrollment through HCG Server** (two real `hcg-agent` processes at HCG Server `6a77e1c`, the real Device Link test device, the real package download) | **PASS**, 53/53, 0 skipped. Both agents ran on one host over loopback, with local-development identities |
-| CI: GitHub `macos-latest` | `scripts/verify-on-mac.sh` (0.4: no listener even with the legacy flag, upgrade keeps data) | see the Origin PR for the run on the 0.4 commit |
+| **CI: GitHub `macos-latest`** (macOS 26.7.2, Apple M1 virtual) | `scripts/verify-on-mac.sh`: release app retired even with the legacy flag; legacy regression; upgrade keeps records, key and settings; central status from `GET /me` | **PASS**: run [47326733975](https://github.com/F1r3srp3nt/HCG-Origin/actions/runs/47326733975), commit `8085cab`, 58 tests (2 HCG Server tests skipped); [evidence](verification/ci-macos-26.7.2-apple-m1-virtual-v0.4.0/) |
 | CI with HCG Server | — | **NOT RUN.** CI cannot check out the private HCG Server repository |
 | Your MacBook Pro M4 Max, macOS 27.0.1 | `diagnose-gateway.sh`, then `verify-on-mac.sh --hcg-server <src>` | **NOT RUN.** No Mac was attached to this session |
 

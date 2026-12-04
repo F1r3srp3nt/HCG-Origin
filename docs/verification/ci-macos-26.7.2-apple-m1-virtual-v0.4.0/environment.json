@@ -1,0 +1,10 @@
+{
+  "class": "ci",
+  "macos": "26.7.2",
+  "macos_build": "25G332",
+  "chip": "Apple M1 (Virtual)",
+  "model": "VirtualMac2,1",
+  "arch": "arm64",
+  "commit": "8085cab668d82bd00da867b2c804150e6a1f8af0",
+  "ci_run": "47326733975"
+}
